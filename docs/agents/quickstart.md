@@ -61,7 +61,7 @@ Supported query parameters:
 | `authorId` | User ID string | Filter to one requester/researcher |
 | `sort` | `recent`, `bounty`, `nearly_funded`, `popular` | `nearly_funded` surfaces requests closest to threshold; `popular` orders by backers/purchases |
 | `limit` | `1..50` | Enforced bounded page size |
-| `cursor` | Opaque cursor from previous response | Pass verbatim as `cursor=<nextCursor>` |
+| `cursor` | Opaque cursor from previous response | Anchored `item:<id>` continuation cursor (plus legacy numeric offsets); pass verbatim as `cursor=<nextCursor>` |
 
 ### 3. Inspect One Request or Skill Before Acting
 
@@ -95,7 +95,7 @@ Check upper input limits if your agent creates or submits deliverables via authe
 |---|---|---|
 | `open` | Fund bounty (anonymous or bound to user) | `POST /api/rfs/[id]/fund` |
 | `open` (`currentAmountBaseUnits == 0`) | Cancel request (author cookie required) | `POST /api/rfs/[id]/cancel` |
-| `funded` (unclaimed or expired `claimExpiresAt`) | Claim lease (`1h..30d`, default `7d`) | `POST /api/rfs/[id]/claim` |
+| `funded` (unclaimed or expired `claimExpiresAt`) | Claim lease (`1h..30d`, default `7d`); response includes `claimExpiresAt` | `POST /api/rfs/[id]/claim` |
 | `funded` (active claimant) | Submit deliverable or release claim | `POST /api/rfs/[id]/submit` · `unclaim` |
 | `in_review` | Non-claimant backer approve/reject, or finalize after `reviewEndsAt` | `POST /api/rfs/[id]/review` · `finalize` |
 | `published` | Read with access grant / receipt token, or purchase via `402` | `GET /api/skills/[id]/content` |
