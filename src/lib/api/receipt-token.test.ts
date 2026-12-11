@@ -180,4 +180,28 @@ describe("anonymous buyer receipt access token", () => {
       ),
     ).resolves.toBeNull();
   });
+
+  it("canonicalizes receiptReference to lowercase and rejects oversized tokens", async () => {
+    const iat = 1_700_000_000_000;
+    const token = await createReceiptAccessToken({
+      skillId: " skill-123 ",
+      purchaseId: " purchase-456 ",
+      receiptReference: " 0xABCDEF ",
+      network: " EIP155:42431 ",
+      iat,
+    });
+
+    await expect(
+      verifyReceiptAccessToken(token, "skill-123", iat + 500),
+    ).resolves.toMatchObject({
+      skillId: "skill-123",
+      purchaseId: "purchase-456",
+      receiptReference: "0xabcdef",
+      network: "eip155:42431",
+    });
+
+    await expect(
+      verifyReceiptAccessToken(`${"A".repeat(4_097)}.sig`, "skill-123", iat + 500),
+    ).resolves.toBeNull();
+  });
 });

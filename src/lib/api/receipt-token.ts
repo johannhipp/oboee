@@ -4,6 +4,7 @@ import { readServerCommandSecret } from "../env/server";
 
 export const DEFAULT_RECEIPT_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 60_000;
+const MAX_RECEIPT_TOKEN_LENGTH = 4_096;
 
 type ReceiptTokenPayload = {
   v: 2;
@@ -50,7 +51,13 @@ export const createReceiptAccessToken = async (input: {
   iat?: number;
   ttlMs?: number;
 }) => {
+  const skillId = input.skillId.trim();
+  const purchaseId = input.purchaseId.trim();
+  const receiptReference = input.receiptReference.trim().toLowerCase();
   const network = input.network.trim().toLowerCase();
+  if (!skillId || !purchaseId || !receiptReference) {
+    throw new Error("Receipt access token requires skillId, purchaseId, and receiptReference.");
+  }
   if (!network || network.length > 64) {
     throw new Error("Receipt access token requires a valid payment network.");
   }
@@ -61,9 +68,9 @@ export const createReceiptAccessToken = async (input: {
   );
   const payload: ReceiptTokenPayload = {
     v: 2,
-    skillId: input.skillId,
-    purchaseId: input.purchaseId,
-    receiptReference: input.receiptReference,
+    skillId,
+    purchaseId,
+    receiptReference,
     network,
     iat,
     exp: iat + ttlMs,
@@ -85,7 +92,11 @@ export const verifyReceiptAccessToken = async (
   expectedSkillId: string,
   now = Date.now(),
 ): Promise<ReceiptTokenPayload | null> => {
-  const parts = token.trim().split(".");
+  const trimmed = token.trim();
+  if (!trimmed || trimmed.length > MAX_RECEIPT_TOKEN_LENGTH) {
+    return null;
+  }
+  const parts = trimmed.split(".");
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
     return null;
   }
