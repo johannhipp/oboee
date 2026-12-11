@@ -26,11 +26,51 @@ export type MarketplaceSortOption =
   | "nearly_funded"
   | "popular";
 
-export const readJsonObject = async (request: Pick<Request, "json">) => {
+// Keep valid maximum-length markdown representable even when JSON escaping
+// expands every content character to a six-byte escape sequence.
+export const MAX_JSON_BODY_BYTES = 2_000_000;
+
+export const readJsonObject = async (request: Request) => {
   let value: unknown;
   try {
-    value = await request.json();
-  } catch {
+    const declaredLength = request.headers.get("content-length")?.trim();
+    if (
+      declaredLength &&
+      /^\d+$/.test(declaredLength) &&
+      Number(declaredLength) > MAX_JSON_BODY_BYTES
+    ) {
+      throw new HttpProblem("PAYLOAD_TOO_LARGE", "Request body is too large.", 413);
+    }
+
+    const reader = request.body?.getReader();
+    if (!reader) {
+      throw new SyntaxError("Missing request body.");
+    }
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    while (true) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
+      totalBytes += chunk.byteLength;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new HttpProblem(
+          "PAYLOAD_TOO_LARGE",
+          "Request body is too large.",
+          413,
+        );
+      }
+      chunks.push(chunk);
+    }
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch (error) {
+    if (error instanceof HttpProblem) throw error;
     throw new HttpProblem(
       "INVALID_JSON",
       "Request body must be valid JSON.",
@@ -162,7 +202,7 @@ const enforceTags = (tags: string[]) => {
   return normalized;
 };
 
-export const parseCreateRfsRequest = async (request: Pick<Request, "json">) => {
+export const parseCreateRfsRequest = async (request: Request) => {
   const body = await readJsonObject(request);
   const claimLeaseMs = optionalNonNegativeInteger(body, "claimLeaseMs");
   const reviewWindowMs = optionalNonNegativeInteger(body, "reviewWindowMs");
@@ -188,7 +228,7 @@ export const parseCreateRfsRequest = async (request: Pick<Request, "json">) => {
   };
 };
 
-export const parseSubmitSkillRequest = async (request: Pick<Request, "json">) => {
+export const parseSubmitSkillRequest = async (request: Request) => {
   const body = await readJsonObject(request);
   return {
     contentMarkdown: enforceLength(
@@ -209,7 +249,7 @@ export const parseSubmitSkillRequest = async (request: Pick<Request, "json">) =>
   };
 };
 
-export const parseReviewRequest = async (request: Pick<Request, "json">) => {
+export const parseReviewRequest = async (request: Request) => {
   const body = await readJsonObject(request);
   const decision = requiredString(
     body,
@@ -234,7 +274,7 @@ export const parseReviewRequest = async (request: Pick<Request, "json">) => {
   };
 };
 
-export const parseFundRequest = async (request: Pick<Request, "json">) => {
+export const parseFundRequest = async (request: Request) => {
   const body = await readJsonObject(request);
   const amount = requiredString(
     body,
@@ -252,7 +292,7 @@ export const parseFundRequest = async (request: Pick<Request, "json">) => {
   return { amount: amount.trim(), amountBaseUnits };
 };
 
-export const parseWalletRequest = async (request: Pick<Request, "json">) => {
+export const parseWalletRequest = async (request: Request) => {
   const body = await readJsonObject(request);
   return { walletAddress: requiredString(body, "walletAddress") };
 };
