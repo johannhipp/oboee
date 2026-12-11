@@ -488,6 +488,28 @@ describe("payment recording", () => {
       operation: "purchase",
       contentMarkdown: "# Paid result",
     });
+
+    await expect(
+      t.query(anyApi.purchases.verifyReceiptAccess, {
+        skillId,
+        purchaseId: (purchase as { purchaseId: string }).purchaseId,
+        receiptReference: "0xreceipt-one-shot",
+        network: "eip155:42431",
+      }),
+    ).resolves.toMatchObject({
+      valid: true,
+      skillId,
+      contentMarkdown: "# Paid result",
+    });
+
+    await expect(
+      t.query(anyApi.purchases.verifyReceiptAccess, {
+        skillId,
+        purchaseId: (purchase as { purchaseId: string }).purchaseId,
+        receiptReference: "0xreceipt-one-shot",
+        network: "eip155:84532",
+      }),
+    ).resolves.toEqual({ valid: false });
   });
 
   it("reconciles concurrent post-threshold funding on funded RFS and records refund obligations after close", async () => {

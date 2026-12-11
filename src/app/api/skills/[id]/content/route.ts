@@ -40,6 +40,7 @@ export async function GET(
           skillId: id,
           purchaseId: verifiedToken.purchaseId,
           receiptReference: verifiedToken.receiptReference,
+          network: verifiedToken.network,
         });
         if (receiptAccess.valid) {
           logEvent("info", "skill.receipt_token_access", {
@@ -165,6 +166,7 @@ export async function GET(
           skillId: access.skill!._id,
           purchaseId: purchase.purchaseId,
           receiptReference: payment.receiptReference,
+          network: payment.network,
         });
 
         logEvent("info", "skill.purchase_completed", {

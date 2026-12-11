@@ -6,12 +6,13 @@ export const DEFAULT_RECEIPT_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 60_000;
 
 type ReceiptTokenPayload = {
-  v: 1;
+  v: 2;
   skillId: string;
   purchaseId: string;
   receiptReference: string;
+  network: string;
   iat: number;
-  exp?: number;
+  exp: number;
 };
 
 const toBase64Url = (bytes: Uint8Array) => {
@@ -35,7 +36,7 @@ const fromBase64Url = (value: string) => {
 const importReceiptKey = (usage: "sign" | "verify") =>
   crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(`oboe-receipt-token-v1:${getServerCommandSecret()}`),
+    new TextEncoder().encode(`oboe-receipt-token-v2:${getServerCommandSecret()}`),
     { name: "HMAC", hash: "SHA-256" },
     false,
     [usage],
@@ -45,19 +46,25 @@ export const createReceiptAccessToken = async (input: {
   skillId: string;
   purchaseId: string;
   receiptReference: string;
+  network: string;
   iat?: number;
   ttlMs?: number;
 }) => {
+  const network = input.network.trim().toLowerCase();
+  if (!network || network.length > 64) {
+    throw new Error("Receipt access token requires a valid payment network.");
+  }
   const iat = input.iat ?? Date.now();
   const ttlMs = Math.min(
     DEFAULT_RECEIPT_TOKEN_TTL_MS,
     Math.max(1, Math.trunc(input.ttlMs ?? DEFAULT_RECEIPT_TOKEN_TTL_MS)),
   );
   const payload: ReceiptTokenPayload = {
-    v: 1,
+    v: 2,
     skillId: input.skillId,
     purchaseId: input.purchaseId,
     receiptReference: input.receiptReference,
+    network,
     iat,
     exp: iat + ttlMs,
   };
@@ -108,32 +115,27 @@ export const verifyReceiptAccessToken = async (
       new TextDecoder().decode(fromBase64Url(parts[0])),
     ) as Partial<ReceiptTokenPayload>;
     if (
-      parsed.v !== 1 ||
+      parsed.v !== 2 ||
       typeof parsed.skillId !== "string" ||
       parsed.skillId !== expectedSkillId ||
       typeof parsed.purchaseId !== "string" ||
       !parsed.purchaseId ||
       typeof parsed.receiptReference !== "string" ||
       !parsed.receiptReference ||
+      typeof parsed.network !== "string" ||
+      !parsed.network ||
+      parsed.network.length > 64 ||
+      parsed.network !== parsed.network.trim().toLowerCase() ||
       typeof parsed.iat !== "number" ||
       !Number.isSafeInteger(parsed.iat) ||
       parsed.iat <= 0 ||
-      parsed.iat > now + CLOCK_SKEW_MS
+      parsed.iat > now + CLOCK_SKEW_MS ||
+      typeof parsed.exp !== "number" ||
+      !Number.isSafeInteger(parsed.exp) ||
+      parsed.exp <= now ||
+      parsed.exp <= parsed.iat ||
+      parsed.exp - parsed.iat > DEFAULT_RECEIPT_TOKEN_TTL_MS
     ) {
-      return null;
-    }
-
-    if (parsed.exp !== undefined) {
-      if (
-        typeof parsed.exp !== "number" ||
-        !Number.isSafeInteger(parsed.exp) ||
-        parsed.exp <= now ||
-        parsed.exp <= parsed.iat ||
-        parsed.exp - parsed.iat > DEFAULT_RECEIPT_TOKEN_TTL_MS
-      ) {
-        return null;
-      }
-    } else if (now - parsed.iat > DEFAULT_RECEIPT_TOKEN_TTL_MS) {
       return null;
     }
 
