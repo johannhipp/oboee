@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
   fetchQuery: vi.fn(),
   getToken: vi.fn(),
   handlePaidRequest: vi.fn(),
-  getMppStore: vi.fn(),
 }));
 
 vi.mock("convex/nextjs", () => ({
@@ -19,10 +18,6 @@ vi.mock("@/lib/auth-server", () => ({
 
 vi.mock("@/lib/payments/gateway", () => ({
   handlePaidRequest: mocks.handlePaidRequest,
-}));
-
-vi.mock("@/lib/mpp-store", () => ({
-  getMppStore: mocks.getMppStore,
 }));
 
 import { createReceiptAccessToken, verifyReceiptAccessToken } from "@/lib/api/receipt-token";
@@ -40,7 +35,6 @@ describe("GET /api/skills/[id]/content", () => {
     process.env.OBOE_SERVER_COMMAND_SECRET =
       "0123456789abcdef0123456789abcdef";
     mocks.getToken.mockResolvedValue(null);
-    mocks.getMppStore.mockResolvedValue(undefined);
   });
 
   it("verifies X-Oboe-Access-Token with network binding and sets private no-store + Vary headers", async () => {

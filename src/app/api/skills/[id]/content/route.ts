@@ -8,7 +8,6 @@ import {
 } from "@/lib/api/receipt-token";
 import { getToken } from "@/lib/auth-server";
 import { readMaxPaymentBaseUnits } from "@/lib/env/server";
-import { getMppStore } from "@/lib/mpp-store";
 import {
   getOrCreateRequestId,
   logEvent,
@@ -125,14 +124,12 @@ export async function GET(
       { minimumFractionDigits: 0 },
     );
 
-    const mppStore = await getMppStore();
     const response = await handlePaidRequest({
       request,
       amountDecimal: chargeAmount,
       amountBaseUnits: access.skill.purchasePriceBaseUnits,
       description: `Purchase skill ${id}`,
       requestId,
-      ...(mppStore ? { mppStore } : {}),
       ...(access.viewerUserId
         ? {
             externalId: access.viewerUserId,

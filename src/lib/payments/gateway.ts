@@ -66,6 +66,25 @@ const cloneResponseWithHeaders = (
   });
 };
 
+const resolveLazyMppContext = async (
+  realm: string,
+  explicitStore?: MppStore,
+) => {
+  if (!readMppServerConfigurationOptional()) {
+    return null;
+  }
+  const [mppModule, mppStore] = await Promise.all([
+    import("../mpp"),
+    explicitStore !== undefined
+      ? Promise.resolve(explicitStore)
+      : import("../mpp-store").then((mod) => mod.getMppStore()),
+  ]);
+  const context = mppModule.getMppxContextOptional(realm, mppStore);
+  return context
+    ? { context, serializeChallenge: mppModule.serializeMppChallenge }
+    : null;
+};
+
 export const handlePaidRequest = async (input: {
   request: Request;
   amountDecimal: string;
@@ -137,10 +156,8 @@ export const handlePaidRequest = async (input: {
   }
 
   if (protocol === "mpp") {
-    const mppContext = readMppServerConfigurationOptional()
-      ? (await import("../mpp")).getMppxContextOptional(realm, input.mppStore)
-      : null;
-    if (!mppContext) {
+    const resolvedMpp = await resolveLazyMppContext(realm, input.mppStore);
+    if (!resolvedMpp) {
       throw new HttpProblem(
         "PAYMENT_UNAVAILABLE",
         "MPP payment processing is disabled.",
@@ -151,7 +168,7 @@ export const handlePaidRequest = async (input: {
       { payment: mppPayment },
       { assertVerifiedPrincipalMatchesSession, readVerifiedPayment },
     ] = await Promise.all([import("mppx/nextjs"), import("../api/payment")]);
-    const { instance: mppx, network: mppNetwork } = mppContext;
+    const { instance: mppx, network: mppNetwork } = resolvedMpp.context;
     let appCallbackInvoked = false;
     const paidHandler = mppPayment(
       mppx.charge,
@@ -218,14 +235,9 @@ export const handlePaidRequest = async (input: {
     });
   }
 
-  const mppModule = readMppServerConfigurationOptional()
-    ? await import("../mpp")
-    : null;
-  const mppContext = mppModule
-    ? mppModule.getMppxContextOptional(realm, input.mppStore)
-    : null;
+  const resolvedMpp = await resolveLazyMppContext(realm, input.mppStore);
 
-  if (!mppContext && !x402Config) {
+  if (!resolvedMpp && !x402Config) {
     throw new HttpProblem(
       "PAYMENT_UNAVAILABLE",
       "No payment protocol is configured.",
@@ -237,15 +249,15 @@ export const handlePaidRequest = async (input: {
   const accepts: Array<Record<string, unknown>> = [];
   const protocols: PaymentProtocol[] = [];
 
-  if (mppContext && mppModule) {
-    const { instance: mppx, network: mppNetwork } = mppContext;
+  if (resolvedMpp) {
+    const { instance: mppx, network: mppNetwork } = resolvedMpp.context;
     const mppChallenge = await mppx.challenge.tempo.charge({
       amount: input.amountDecimal,
       description: input.description,
       scope: `${input.request.method.toUpperCase()} ${requestUrl.pathname}`,
       ...(input.externalId ? { externalId: input.externalId } : {}),
     });
-    headers.set("WWW-Authenticate", mppModule.serializeMppChallenge(mppChallenge));
+    headers.set("WWW-Authenticate", resolvedMpp.serializeChallenge(mppChallenge));
     protocols.push("mpp");
     accepts.push({
       protocol: "mpp",
