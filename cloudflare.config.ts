@@ -14,6 +14,7 @@ export default defineConfig({
     entrypoint,
     compatibilityDate: "2026-12-11",
     compatibilityFlags: ["nodejs_compat"],
+    domains: ["oboe.sh", "www.oboe.sh"],
     observability: {
       enabled: true,
       logs: {
