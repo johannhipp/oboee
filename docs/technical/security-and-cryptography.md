@@ -1,0 +1,82 @@
+# Security & Cryptographic Model
+
+Every trust boundary in Oboe—from incoming HTTP `402` credentials to x402 facilitator responses, HMAC commands into Convex, stateless receipt tokens, and testnet/mainnet isolation—is designed to fail closed.
+
+## Overview
+
+```mermaid
+flowchart LR
+  subgraph Client Boundary
+    hdr[Single Protocol Header Only]
+    cap[Max Base-Unit Cap 9000 testnet / 1e8 mainnet]
+  end
+  subgraph HTTP Gateway
+    mppVerify[mppx tempo.charge + Store]
+    x402Verify[Local EIP-3009 Checks + Facilitator redirect:error]
+    hmacBind[HMAC oboe-x402-binding-v1]
+  end
+  subgraph Convex Ledger Boundary
+    hmacCmd[HMAC oboe-payment-v2 + 30s TTL]
+    replayIdx[paymentEvents: by_challengeId + by_receiptReference]
+    modeGuard[isAllowedCurrencyForMode]
+  end
+  hdr --> mppVerify & x402Verify
+  x402Verify --> hmacBind
+  mppVerify & hmacBind --> hmacCmd --> replayIdx --> modeGuard
+```
+
+> [!IMPORTANT]
+> **Fail-Closed Mainnet Isolation:** `OBOE_NETWORK_MODE=mainnet` is refused everywhere (Node server env, Convex env, `scripts/pay.sh`, `scripts/pay-x402.mjs`, and `/api/health`) unless `OBOE_MAINNET_CONFIRMED=true` is explicitly set AND `OBOE_DEMO_ENABLED` is **not** `true`.
+
+## Cryptographic Domains & Keys
+
+All server-issued tokens use Web Crypto (`crypto.subtle`) HMAC-SHA256 with distinct domain-separation prefixes derived from `OBOE_SERVER_COMMAND_SECRET` (minimum 32 characters):
+
+| Purpose | Domain Prefix | Lifetime & Verified Claims | Source |
+|---|---|---|---|
+| HTTP -> Convex settlement ingress | `oboe-payment-v2` canonical array | `issuedAt`, `expiresAt` (`<= 60s` max, `30s` issued), `nonce` (`16..128` chars), `operation`, `resourceId`, `amountBaseUnits`, `currencyAddress`, `challengeId`, `receiptReference`, paired `(paymentProtocol, network)`, optional `principalUserId` | `shared/server-command.ts`, `convex/lib/serverCommand.ts` |
+| Anonymous skill buyer re-reads | `oboe-receipt-token-v1:` | `v: 1`, `skillId`, `purchaseId`, lowercase `receiptReference`, `iat <= now + 60s`; cross-checked against Convex `purchases.verifyReceiptAccess` | `src/lib/api/receipt-token.ts` |
+| Browser -> CLI x402 user binding | `oboe-x402-binding-v1:` | `v: 1`, `principalUserId`, `resourcePath`, `amountBaseUnits`, `network`, `iat`, `exp` (`15m` max) via `extensions.oboeBinding` & `X-Oboe-Payment-Binding` | `src/lib/payments/x402-binding.ts` |
+| MPP signed challenges | `mppx` SDK (`MPP_SECRET_KEY`) | Signed `WWW-Authenticate` request (`amount`, `currency`, `recipient`, `externalId`) verified on retry + local `Store.memory()` replay tracking | `src/lib/mpp.ts`, `src/lib/api/payment.ts` |
+
+## Defensive Controls Walkthrough
+
+### 1. Dual-Protocol Request Smuggling Defense (`gateway.ts`)
+
+`detectIncomingPaymentProtocol` inspects both `Authorization: Payment ...` (MPP) and `PAYMENT-SIGNATURE` / `X-PAYMENT` (x402). If **both** rails appear on one request, the gateway throws `400 INVALID_PAYMENT_HEADERS` immediately before invoking any verifier, facilitator, or Convex mutation.
+
+### 2. Pre-Settlement x402 Checks & Facilitator Hardening (`x402.ts`)
+
+Before contacting the remote x402 facilitator (`/verify` then `/settle`), Oboe rejects malformed or expired payloads locally:
+- **Exact requirement equality:** `scheme === "exact"`, normalized CAIP-2 `network`, `asset`, `payTo`, `amount`, and `authorization.to`/`value`.
+- **Endpoint binding:** If `resource.url` is present in v2 payloads, its `origin + pathname` must match the target API route.
+- **EIP-3009 format & clock bounds:** Valid nonzero `from`/`to` EVM addresses, non-trivial hex `nonce` (`>= 4` chars), even-length hex `signature`, and `BigInt(validAfter) <= now + 30s < BigInt(validBefore)` (expired authorizations never reach `/verify`).
+- **Facilitator transport & response schema:** `fetch(..., { redirect: "error" })` with 12-second `AbortController` timeout; verifies `isValid` boolean on `/verify`, `success === true`, `0x[0-9a-fA-F]{64}` transaction hash format, and settled `network === config.network` on `/settle`.
+- **Binding verification:** Rejects conflicting header vs `extensions.oboeBinding` tokens, tampered signatures, wrong routes/amounts/networks, or expired 15-minute binding tokens before calling `/verify`.
+
+### 3. Global Dual-Index Replay Protection (`convex/schema.ts`, `paymentBoundary.ts`)
+
+Every accepted payment and `refundObligation` writes a normalized row into `paymentEvents` indexed on **both**:
+- **`by_challengeId`:** Same `challengeId` with identical `(type, resourceId, amountBaseUnits, currencyAddress, receiptReference, network, paymentProtocol, principal)` succeeds idempotently (safe HTTP retry without double-crediting); any field mismatch throws `409 IDEMPOTENCY_CONFLICT`.
+- **`by_receiptReference`:** Normalized lowercase `receiptReference` (tx hash / signed-tx keccak256 digest) cannot be reused under a **different** `challengeId` on the same network (or without network), preventing cross-challenge replay of settled on-chain transfers.
+
+### 4. Server Command & Principal Integrity (`serverCommand.ts`, `paymentBoundary.ts`)
+
+- `verifyPaymentServerCommand` rejects any v2 command that supplies `paymentProtocol` without `network` or `network` without `paymentProtocol`.
+- `resolveVerifiedPaymentPrincipal` rejects if a browser Better Auth session (`authenticatedUser._id`) conflicts with `command.principalUserId` (`403 FORBIDDEN`), ensuring a signed-in caller cannot credit or probe another user's ID.
+
+### 5. HTTP Caching, Headers & Input Caps
+
+- **No-cache paid responses:** Unpaid `402` emits `Cache-Control: no-store` and comprehensive `Vary`; entitled/purchased `GET /api/skills/[id]/content` responses emit `Cache-Control: private, no-store` so proxies never cache private Markdown or `X-Oboe-Access-Token`.
+- **CSP & security headers (`next.config.ts`):** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and strict CSP.
+- **Input DoS limits:** Both Next.js parsers (`src/lib/api/parsers.ts`) and Convex mutations (`convex/rfs.ts`) enforce shared character caps (`shared/domain/strings.ts`).
+- **Redacted logging (`src/lib/observability/logger.ts`):** Keys matching secrets, keys, tokens, cookies, signatures, or authorization headers are replaced with `"[REDACTED]"` prior to stdout emission.
+
+## Failure Modes & Operator Checklist
+
+| Threat Vector | Guard |
+|---|---|
+| Facilitator compromised or spoofed network | Settled tx hash format (`32B hex`) + `settleResult.network === config.network` + amount/recipient/expiration local checks + `redirect: "error"` |
+| Cross-route x402 authorization reuse | `resource.url` origin+pathname validation + signed `oboeBinding` tied to exact URL pathname + `by_receiptReference` global check |
+| Same tx hash replayed with fresh challenge | Convex `paymentEvents.by_receiptReference` rejects distinct `challengeId` (`IDEMPOTENCY_CONFLICT`) |
+| Mainnet accident during automated tests/CI | Fail-closed dual check (`OBOE_NETWORK_MODE=mainnet` + `OBOE_MAINNET_CONFIRMED=true` + demo disabled) & `npm run env:check` |
