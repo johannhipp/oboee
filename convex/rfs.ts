@@ -803,13 +803,12 @@ export const reviewRfsForUser = async (
       message: `Review reason must be at most ${MAX_REVIEW_REASON_LENGTH} characters.`,
     });
   }
-  const existingSkillDecisions = await ctx.db
+  const existingMine = await ctx.db
     .query("reviewDecisions")
-    .withIndex("by_skill", (q) => q.eq("skillId", skill._id))
-    .collect();
-  const existingMine = existingSkillDecisions.find(
-    (row) => row.reviewerUserId === callerUserId,
-  );
+    .withIndex("by_skill_reviewer", (q) =>
+      q.eq("skillId", skill._id).eq("reviewerUserId", callerUserId),
+    )
+    .first();
 
   if (existingMine) {
     await ctx.db.patch(existingMine._id, {
