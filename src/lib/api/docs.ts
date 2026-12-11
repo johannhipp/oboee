@@ -69,6 +69,109 @@ export const AGENT_OPERATION_IDS = [
   "readSkillContent",
 ] as const satisfies readonly ApiOperationId[];
 
+const API_OPERATION_PARAMETERS = {
+  listMarketplace: [
+    {
+      name: "status",
+      in: "query",
+      required: false,
+      schema: {
+        type: "string",
+        enum: ["open", "funded", "in_review", "published"],
+      },
+      description: "Filter listings by lifecycle status (cancelled excluded).",
+    },
+    {
+      name: "q",
+      in: "query",
+      required: false,
+      schema: { type: "string" },
+      description: "Space-separated multi-term AND search query.",
+    },
+    {
+      name: "tags",
+      in: "query",
+      required: false,
+      schema: { type: "string" },
+      description: "Comma-separated or repeated normalized tag slugs.",
+    },
+    {
+      name: "authorId",
+      in: "query",
+      required: false,
+      schema: { type: "string" },
+      description: "Filter listings authored by a specific user ID.",
+    },
+    {
+      name: "kind",
+      in: "query",
+      required: false,
+      schema: { type: "string", enum: ["request", "skill"] },
+      description: "Filter to requests or published skills.",
+    },
+    {
+      name: "sort",
+      in: "query",
+      required: false,
+      schema: {
+        type: "string",
+        enum: ["recent", "bounty", "nearly_funded", "popular"],
+      },
+      description: "Marketplace sort ordering.",
+    },
+    {
+      name: "limit",
+      in: "query",
+      required: false,
+      schema: { type: "integer", minimum: 1, maximum: 50 },
+      description: "Bounded page size (1..50, default 24).",
+    },
+    {
+      name: "cursor",
+      in: "query",
+      required: false,
+      schema: { type: "string" },
+      description: "Opaque pagination cursor returned as nextCursor (item:<id> or numeric offset).",
+    },
+  ],
+  fundRfs: [
+    {
+      name: "X-Oboe-Payment-Binding",
+      in: "header",
+      required: false,
+      schema: { type: "string" },
+      description: "Optional HMAC-signed session binding token for attributing x402 payments to a signed-in user.",
+    },
+  ],
+  readSkillContent: [
+    {
+      name: "X-Oboe-Access-Token",
+      in: "header",
+      required: false,
+      schema: { type: "string" },
+      description: "Receipt token minted on a prior anonymous purchase to re-read content without repaying.",
+    },
+    {
+      name: "X-Oboe-Payment-Binding",
+      in: "header",
+      required: false,
+      schema: { type: "string" },
+      description: "Optional HMAC-signed session binding token for attributing x402 payments to a signed-in user.",
+    },
+  ],
+} as const satisfies Partial<
+  Record<
+    ApiOperationId,
+    readonly {
+      name: string;
+      in: "query" | "header";
+      required: boolean;
+      schema: Record<string, unknown>;
+      description: string;
+    }[]
+  >
+>;
+
 const toOpenApiPath = (path: string) => path.replace(/\[([^\]]+)\]/g, "{$1}");
 
 export const buildOpenApiSpec = (
@@ -99,6 +202,14 @@ export const buildOpenApiSpec = (
       }),
     );
 
+    const extraParameters =
+      route.operationId in API_OPERATION_PARAMETERS
+        ? API_OPERATION_PARAMETERS[
+            route.operationId as keyof typeof API_OPERATION_PARAMETERS
+          ]
+        : [];
+    const parameters = [...pathParams, ...extraParameters];
+
     const example =
       route.operationId in API_REQUEST_EXAMPLES
         ? API_REQUEST_EXAMPLES[
@@ -110,7 +221,7 @@ export const buildOpenApiSpec = (
     paths[openApiPath][method] = {
       operationId: route.operationId,
       summary: route.description,
-      ...(pathParams.length > 0 ? { parameters: pathParams } : {}),
+      ...(parameters.length > 0 ? { parameters } : {}),
       ...(example
         ? {
             requestBody: {

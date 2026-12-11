@@ -51,6 +51,39 @@ describe("contract-driven documentation", () => {
     );
     expect(spec.paths["/api/rfs/{id}/review"]).toBeDefined();
     expect(spec.paths["/api/skills/{id}/content"]).toBeDefined();
+
+    const skillsListPath = spec.paths["/api/skills"] as Record<
+      string,
+      { parameters?: Array<{ name: string; in: string }> }
+    >;
+    expect(skillsListPath.get.parameters?.map((p) => p.name)).toEqual([
+      "status",
+      "q",
+      "tags",
+      "authorId",
+      "kind",
+      "sort",
+      "limit",
+      "cursor",
+    ]);
+
+    const fundParams = (
+      fundPath.post as { parameters?: Array<{ name: string; in: string }> }
+    ).parameters;
+    expect(fundParams?.map((p) => `${p.in}:${p.name}`)).toEqual([
+      "path:id",
+      "header:X-Oboe-Payment-Binding",
+    ]);
+
+    const contentPath = spec.paths["/api/skills/{id}/content"] as Record<
+      string,
+      { parameters?: Array<{ name: string; in: string }> }
+    >;
+    expect(contentPath.get.parameters?.map((p) => `${p.in}:${p.name}`)).toEqual([
+      "path:id",
+      "header:X-Oboe-Access-Token",
+      "header:X-Oboe-Payment-Binding",
+    ]);
   });
 
   it("advertises only enabled payment rails when MPP or x402 is disabled", () => {
