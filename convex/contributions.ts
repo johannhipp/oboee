@@ -183,10 +183,14 @@ export const applyContributionPayment = async (
   }
 
   // If a verified on-chain payment arrived after funding closed for submission/publication/cancellation,
-  // or would overflow Convex int64 storage, never lose the settled funds: persist a durable refund obligation.
+  // is below the request minimum, or would overflow Convex int64 storage, never lose settled funds:
+  // persist a durable refund obligation.
   const nextTotalBaseUnits = rfs.currentAmountBaseUnits + args.amountBaseUnits;
+  const belowMinimumContribution =
+    args.amountBaseUnits < rfs.minimumContributionBaseUnits;
   if (
     !canAcceptPostThresholdFunding(rfs.status) ||
+    belowMinimumContribution ||
     nextTotalBaseUnits > MAX_CONVEX_INT64
   ) {
     const paymentEventId = await ctx.db.insert("paymentEvents", {
@@ -213,7 +217,9 @@ export const applyContributionPayment = async (
       reason:
         nextTotalBaseUnits > MAX_CONVEX_INT64
           ? "RFS funding total exceeded int64 storage limit."
-          : `Payment settled while RFS was in state "${rfs.status}".`,
+          : belowMinimumContribution
+            ? "Payment settled below the RFS minimum contribution."
+            : `Payment settled while RFS was in state "${rfs.status}".`,
       status: "pending",
       createdAt: Date.now(),
     });
@@ -222,13 +228,6 @@ export const applyContributionPayment = async (
       refundObligationId,
       rfsNextState: rfs.status,
     };
-  }
-
-  if (args.amountBaseUnits < rfs.minimumContributionBaseUnits) {
-    throw new ConvexError({
-      code: "INVALID_AMOUNT",
-      message: "Contribution amount is below the minimum contribution.",
-    });
   }
 
   const wasAlreadyFunded = rfs.status === "funded";
