@@ -326,6 +326,11 @@ const assertPayloadMatchesRequirements = (
       `x402 payment network mismatch (expected ${requirements.network}).`,
     );
   }
+  if (!parsed.isLegacyV1 && !parsed.resourceUrl) {
+    throw new PaymentCredentialError(
+      "x402 v2 payment payload must include its resource URL.",
+    );
+  }
   if (parsed.resourceUrl) {
     assertSameEndpointUrl(parsed.resourceUrl, expectedResourceUrl);
   }
