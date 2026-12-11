@@ -23,5 +23,5 @@ This note summarizes the major HTTP 402 and agentic pay-per-request payment prot
    Every Oboe paid endpoint (`POST /api/rfs/[id]/fund` and `GET /api/skills/[id]/content`) emits **both** `WWW-Authenticate: Payment` (MPP on Tempo) and `PAYMENT-REQUIRED` (Coinbase x402 on Base USDC) on a single `402` response, and accepts either credential on retry (`Authorization: Payment`, `PAYMENT-SIGNATURE`, or legacy `X-PAYMENT`).
 2. **Unified USD Micro-Unit Accounting:**
    Both Tempo TIP-20 stablecoins (`pathUSD`, `USDC.e`) and Base `USDC` use 6 decimal places (`1 USD = 1,000,000` base units), while `earningEntries` records `(network, currencyAddress, paymentProtocol)` so multi-rail receipts never collide or conflate testnet with mainnet.
-3. **Next Efficiency Iteration (`/nanocode` loop):**
-   Adopt MPP `tempo.session` payment channels and `feePayer` ergonomics for repeat buyers/agents, reduce verification RTTs, and optimize Cloudflare Workers bundle footprint.
+3. **Shipped Edge & Parity Efficiency vs. Next Roadmap:**
+   Oboe already ships lazy MPP module loading, `html.gen.js` bundle stripping (`~1.06 MB` raw removed), a 64-shard SQLite Durable Object `MppxStore`, bounded `sponsorBudget` Tempo fee-sponsorship (`maxInFlightReservations: 10`), and full x402 v2/v1 parity with local EIP-3009 verification and strict header/version/resource checks. Next on the efficiency roadmap is adopting MPP `tempo.session` payment channels for high-frequency multi-request sessions.
