@@ -1,4 +1,5 @@
 import { Challenge } from "mppx";
+import { payment as mppPayment } from "mppx/nextjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const originalEnv = { ...process.env };
@@ -103,10 +104,15 @@ describe("MPP testnet configuration", () => {
   it("issues a Moderato challenge bound to the browser principal", async () => {
     configureTestnet();
     const { getMppx, TEMPO_MODERATO_CHAIN_ID } = await import("./mpp");
-    const handler = getMppx().charge({
-      amount: "0.001",
-      externalId: "browser-user-id",
-    })(() => Response.json({ status: "ok" }));
+    const mppx = getMppx();
+    const handler = mppPayment(
+      mppx.charge,
+      {
+        amount: "0.001",
+        externalId: "browser-user-id",
+      },
+      () => Response.json({ status: "ok" }),
+    );
 
     const response = await handler(new Request("http://localhost/api/paid"));
     const challenge = Challenge.fromResponse(response);

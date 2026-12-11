@@ -1,5 +1,5 @@
-import { Mppx, tempo } from "mppx/nextjs";
-import { Store } from "mppx/server";
+import { Mppx, Store } from "mppx/server/core";
+import { charge as tempoCharge } from "mppx/tempo/server";
 import { createClient, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { tempoMainnet, tempoModerato } from "viem/chains";
@@ -47,7 +47,7 @@ const createMppx = (
     secretKey: configuration.secretKey,
     ...(realm ? { realm } : {}),
     methods: [
-      tempo.charge({
+      tempoCharge({
         currency: configuration.currency,
         recipient: configuration.recipient,
         testnet: configuration.testnet,
