@@ -112,8 +112,8 @@ if ! node -e 'const value = new URL(process.argv[1]); const host = value.hostnam
   echo "OBOE_MPP_RPC_URL must use HTTPS (plain HTTP is permitted only for loopback hosts)." >&2
   exit 2
 fi
-if [[ ! "$MAX_AMOUNT" =~ ^[1-9][0-9]*$ ]]; then
-  echo "OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer." >&2
+if ! node -e 'const raw = process.argv[1]; if (!/^[1-9]\d*$/.test(raw) || BigInt(raw) > 9223372036854775807n) process.exit(1)' "$MAX_AMOUNT"; then
+  echo "OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer within int64 bounds." >&2
   exit 2
 fi
 EXPECTED_RECIPIENT=$(printf '%s' "$EXPECTED_RECIPIENT" | tr '[:upper:]' '[:lower:]')
@@ -204,7 +204,7 @@ if [[ "$RECIPIENT" != "$EXPECTED_RECIPIENT" ]]; then
   echo "Refusing recipient $RECIPIENT; expected configured escrow $EXPECTED_RECIPIENT." >&2
   exit 1
 fi
-if [[ ! "$AMOUNT" =~ ^[0-9]+$ || "$AMOUNT" -lt 1 || "$AMOUNT" -gt "$MAX_AMOUNT" ]]; then
+if ! node -e 'const amt = process.argv[1]; const cap = process.argv[2]; if (!/^[1-9]\d*$/.test(amt)) process.exit(1); const v = BigInt(amt); if (v < 1n || v > BigInt(cap)) process.exit(1)' "$AMOUNT" "$MAX_AMOUNT"; then
   echo "Refusing amount $AMOUNT; $NETWORK_MODE payments must be 1..$MAX_AMOUNT base units." >&2
   exit 1
 fi
