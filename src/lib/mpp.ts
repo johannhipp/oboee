@@ -43,7 +43,10 @@ const createMppx = (
   const chain = configuration.testnet ? tempoModerato : tempoMainnet;
   const client = createClient({
     chain,
-    transport: http(configuration.rpcUrl),
+    transport: http(configuration.rpcUrl, {
+      timeout: 10_000,
+      retryCount: 1,
+    }),
   });
 
   return Mppx.create({
@@ -102,7 +105,7 @@ const getContextFromConfiguration = (
     configuration.currency,
     configuration.recipient,
     configuration.rpcUrl,
-    configuration.feePayerPrivateKey ? "sponsored" : "unsponsored",
+    configuration.feePayerPrivateKey ?? "",
     configuration.secretKey,
     realm ?? "",
   ].join("|");

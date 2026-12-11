@@ -169,4 +169,17 @@ describe("MPP testnet configuration", () => {
       testnet: false,
     });
   });
+
+  it("invalidates cached Mppx context when MPP_FEE_PAYER_PRIVATE_KEY rotates", async () => {
+    configureTestnet();
+    process.env.MPP_ENABLE_FEE_PAYER = "true";
+    process.env.MPP_FEE_PAYER_PRIVATE_KEY = `0x${"11".repeat(32)}`;
+
+    const { getMppxContext } = await import("./mpp");
+    const first = getMppxContext("oboe.sh");
+
+    process.env.MPP_FEE_PAYER_PRIVATE_KEY = `0x${"22".repeat(32)}`;
+    const rotated = getMppxContext("oboe.sh");
+    expect(rotated.instance).not.toBe(first.instance);
+  });
 });
