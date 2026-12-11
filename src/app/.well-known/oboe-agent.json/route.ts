@@ -1,15 +1,11 @@
 import { withApiRequestId } from "@/lib/api/http";
-import { getNetworkProfile, type NetworkMode } from "../../../../shared/domain/networks";
+import { readNetworkMode } from "@/lib/env/server";
+import { getNetworkProfile } from "../../../../shared/domain/networks";
 
 export async function GET(request: Request) {
   return withApiRequestId(request, async () => {
     const origin = new URL(request.url).origin;
-    const rawMode = process.env.OBOE_NETWORK_MODE?.trim().toLowerCase();
-    const mode: NetworkMode =
-      rawMode === "mainnet" &&
-      process.env.OBOE_MAINNET_CONFIRMED?.trim() === "true"
-        ? "mainnet"
-        : "testnet";
+    const mode = readNetworkMode();
     const profile = getNetworkProfile(mode);
     const mppEnabled = process.env.MPP_ENABLED?.trim().toLowerCase() !== "false";
     const x402Enabled =
