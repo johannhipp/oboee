@@ -27,11 +27,18 @@ Usage:
   OBOE_EXPECTED_ESCROW_ADDRESS=<0x...> \\
     node scripts/pay-x402.mjs [--dry-run] [--network testnet|mainnet] [--binding <token>] METHOD URL [JSON_BODY]
 
+Examples:
+  OBOE_EXPECTED_ESCROW_ADDRESS=0x... \\
+    node scripts/pay-x402.mjs --dry-run POST http://127.0.0.1:3000/api/rfs/<id>/fund '{"amount":"0.001"}'
+  OBOE_EXPECTED_ESCROW_ADDRESS=0x... X402_PAYER_PRIVATE_KEY=0x... \\
+    node scripts/pay-x402.mjs GET http://127.0.0.1:3000/api/skills/<id>/content
+
 Environment:
   OBOE_EXPECTED_ESCROW_ADDRESS  Required nonzero recipient address to verify against payTo
   X402_PAYER_PRIVATE_KEY        0x-prefixed 32-byte key (required unless --dry-run)
   OBOE_MAINNET_CONFIRMED=true   Required when --network mainnet is used
-  OBOE_MAX_PAYMENT_BASE_UNITS   Optional positive integer cap override
+  OBOE_MAX_PAYMENT_BASE_UNITS   Optional positive integer cap override (<= int64)
+  OBOE_ASSUME_YES=true          Skip interactive PAY confirmation in non-TTY automation
 
 Defaults to --network testnet (Base Sepolia eip155:84532, USDC, max 9000 base units).`);
 };
@@ -55,6 +62,9 @@ const parseArgs = (argv) => {
     } else if (arg === "--binding") {
       bindingToken = argv[i + 1] ?? "";
       i += 1;
+    } else if (arg === "--") {
+      positional.push(...argv.slice(i + 1));
+      break;
     } else if (arg.startsWith("-")) {
       throw new Error(`Unknown flag: ${arg}`);
     } else {

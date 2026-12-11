@@ -24,6 +24,14 @@ Examples:
   MPPX_ACCOUNT=demo OBOE_EXPECTED_ESCROW_ADDRESS=0x... \
     ./scripts/pay.sh GET http://127.0.0.1:3000/api/skills/<id>/content
 
+Environment:
+  MPPX_ACCOUNT                  Required mppx signer account name
+  OBOE_EXPECTED_ESCROW_ADDRESS  Required nonzero recipient address to verify against challenge recipient
+  OBOE_MAINNET_CONFIRMED=true   Required when --network mainnet is used
+  OBOE_MAX_PAYMENT_BASE_UNITS   Optional positive integer cap override (<= int64)
+  OBOE_MPP_RPC_URL              Optional Tempo RPC override (must be HTTPS except loopback)
+  OBOE_ASSUME_YES=true          Skip interactive PAY confirmation in non-TTY automation
+
 Defaults to --network testnet (Tempo Moderato chain 42431, pathUSD, max 9000 base units).
 Passing --network mainnet requires OBOE_MAINNET_CONFIRMED=true and targets Tempo Mainnet (chain 4217).
 Dry-run fetches and validates the challenge without signing or sending an authorized retry.
