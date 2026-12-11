@@ -108,6 +108,14 @@ if ! node -e 'const value = new URL(process.argv[1]); const host = value.hostnam
   echo "URL must use HTTPS (plain HTTP is permitted only for loopback hosts)." >&2
   exit 2
 fi
+if ! node -e 'const value = new URL(process.argv[1]); const host = value.hostname.toLowerCase().replace(/^\[|\]$/g, ""); const loop = host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host); if (value.protocol !== "https:" && !(value.protocol === "http:" && loop)) process.exit(1)' "$RPC_URL"; then
+  echo "OBOE_MPP_RPC_URL must use HTTPS (plain HTTP is permitted only for loopback hosts)." >&2
+  exit 2
+fi
+if [[ ! "$MAX_AMOUNT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer." >&2
+  exit 2
+fi
 EXPECTED_RECIPIENT=$(printf '%s' "$EXPECTED_RECIPIENT" | tr '[:upper:]' '[:lower:]')
 if [[ ! "$EXPECTED_RECIPIENT" =~ ^0x[0-9a-f]{40}$ || "$EXPECTED_RECIPIENT" == "0x0000000000000000000000000000000000000000" ]]; then
   echo "OBOE_EXPECTED_ESCROW_ADDRESS must be a valid nonzero address." >&2

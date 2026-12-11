@@ -207,4 +207,44 @@ describe("guarded Tempo payment helper", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it("rejects non-positive OBOE_MAX_PAYMENT_BASE_UNITS and remote plaintext OBOE_MPP_RPC_URL before issuing requests", async () => {
+    const mockMppxDirectory = await createMockMppx("unused");
+
+    await expect(
+      execFileAsync(
+        join(process.cwd(), "scripts/pay.sh"),
+        ["--dry-run", "GET", "http://127.0.0.1:9999/api/skills/1/content"],
+        {
+          env: {
+            ...process.env,
+            MPPX_ACCOUNT: "test-account",
+            OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+            OBOE_MAX_PAYMENT_BASE_UNITS: "0",
+            MPPX_BIN: join(mockMppxDirectory, "mppx"),
+          },
+        },
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer"),
+    });
+
+    await expect(
+      execFileAsync(
+        join(process.cwd(), "scripts/pay.sh"),
+        ["--dry-run", "GET", "http://127.0.0.1:9999/api/skills/1/content"],
+        {
+          env: {
+            ...process.env,
+            MPPX_ACCOUNT: "test-account",
+            OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+            OBOE_MPP_RPC_URL: "http://rpc.moderato.tempo.xyz",
+            MPPX_BIN: join(mockMppxDirectory, "mppx"),
+          },
+        },
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("OBOE_MPP_RPC_URL must use HTTPS"),
+    });
+  }, 15_000);
 });
