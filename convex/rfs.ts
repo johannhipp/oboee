@@ -130,17 +130,22 @@ export const finalizePublication = async (
     }
   }
 
-  for (const [userId, totalAmount] of backerTotals) {
-    if (totalAmount < rfs.minimumContributionBaseUnits) {
-      continue;
-    }
-    const existingGrant = await ctx.db
-      .query("accessGrants")
-      .withIndex("by_user_skill", (q) =>
-        q.eq("userId", userId).eq("skillId", skill._id),
-      )
-      .unique();
-    if (!existingGrant) {
+  const eligibleBackers = Array.from(backerTotals)
+    .filter(([, totalAmount]) => totalAmount >= rfs.minimumContributionBaseUnits)
+    .map(([userId]) => userId);
+  const existingBackerGrants = await Promise.all(
+    eligibleBackers.map((userId) =>
+      ctx.db
+        .query("accessGrants")
+        .withIndex("by_user_skill", (q) =>
+          q.eq("userId", userId).eq("skillId", skill._id),
+        )
+        .unique(),
+    ),
+  );
+
+  for (const [index, userId] of eligibleBackers.entries()) {
+    if (!existingBackerGrants[index]) {
       await ctx.db.insert("accessGrants", {
         userId,
         skillId: skill._id,

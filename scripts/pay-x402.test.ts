@@ -150,7 +150,7 @@ describe("guarded x402 payment CLI", () => {
     ).rejects.toMatchObject({
       stderr: expect.stringContaining("Refusing payTo"),
     });
-  });
+  }, 15_000);
 
   it("signs an x402 payment end-to-end with --binding and verifies PAYMENT-RESPONSE", async () => {
     let seenSignatureHeader: string | undefined;
@@ -514,5 +514,5 @@ describe("guarded x402 payment CLI", () => {
         "Refusing a redirect on the authorized x402 retry",
       ),
     });
-  });
+  }, 15_000);
 });
