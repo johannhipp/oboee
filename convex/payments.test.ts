@@ -112,6 +112,7 @@ const insertRfs = async (
   overrides: Partial<{
     currentAmountBaseUnits: bigint;
     fundingThresholdBaseUnits: bigint;
+    minimumContributionBaseUnits: bigint;
     status: "open" | "funded" | "in_review" | "published" | "cancelled";
   }> = {},
 ) =>
@@ -123,7 +124,8 @@ const insertRfs = async (
       scope: "A bounded scope",
       tags: ["test"],
       fundingThresholdBaseUnits: overrides.fundingThresholdBaseUnits ?? BigInt(100),
-      minimumContributionBaseUnits: BigInt(1),
+      minimumContributionBaseUnits:
+        overrides.minimumContributionBaseUnits ?? BigInt(1),
       currentAmountBaseUnits: overrides.currentAmountBaseUnits ?? BigInt(0),
       fundingTokenAddress: TOKEN,
       status: overrides.status ?? "open",
@@ -989,5 +991,54 @@ describe("payment recording", () => {
         principalUserId: "user-legacy",
       }),
     ).rejects.toThrow("IDEMPOTENCY_CONFLICT");
+  });
+
+  it("records a durable refund_due obligation when settled contribution is below RFS minimum", async () => {
+    const t = convexTest({ schema, modules });
+    const rfsId = await insertRfs(t, {
+      minimumContributionBaseUnits: BigInt(100),
+      fundingThresholdBaseUnits: BigInt(1_000),
+      currentAmountBaseUnits: BigInt(0),
+      status: "open",
+    });
+
+    const outcome = await recordPayment(t, {
+      operation: "fund",
+      resourceId: rfsId,
+      amountBaseUnits: BigInt(25),
+      currencyAddress: TOKEN,
+      paymentProtocol: "mpp",
+      network: "eip155:42431",
+      challengeId: "challenge-below-min-settled",
+      receiptReference: `0x${"f1".repeat(32)}`,
+    });
+
+    expect(outcome).toMatchObject({
+      operation: "fund",
+      outcome: "refund_due",
+      rfsNextState: "open",
+    });
+
+    const [rfs, events, obligations] = await t.run((ctx) =>
+      Promise.all([
+        ctx.db.get(rfsId),
+        ctx.db.query("paymentEvents").collect(),
+        ctx.db.query("refundObligations").collect(),
+      ]),
+    );
+    expect(rfs?.currentAmountBaseUnits).toBe(BigInt(0));
+    expect(rfs?.status).toBe("open");
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      challengeId: "challenge-below-min-settled",
+      status: "refund_due",
+      amountBaseUnits: BigInt(25),
+    });
+    expect(obligations).toHaveLength(1);
+    expect(obligations[0]).toMatchObject({
+      challengeId: "challenge-below-min-settled",
+      status: "pending",
+      reason: "Payment settled below the RFS minimum contribution.",
+    });
   });
 });
