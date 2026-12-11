@@ -35,6 +35,13 @@ NEXT_PUBLIC_CONVEX_URL="" NEXT_PUBLIC_CONVEX_SITE_URL="" npm run deploy:vinext
 
 ---
 
+## Edge Runtime Architecture & Bundle Slimming
+
+- **SQLite Durable Object Replay Store (`MppxStore`):** `cloudflare.config.ts` exports `MppxStore` alongside `src/worker.ts`. In Cloudflare Workers, `src/lib/mpp-store.ts` backs MPP challenge replay protection and fee-sponsor budget state with a 64-shard SQLite Durable Object (`replayShards: 64`) via `src/lib/mpp-store-worker.ts`, while local Next dev and Vitest fall back cleanly to `Store.memory()`.
+- **Unused MPP HTML UI Stripping (`vite.config.ts`):** `src/lib/mpp.ts` explicitly sets `html: false` inside `tempoCharge(...)`, and `stripUnusedMppHtml()` in `vite.config.ts` replaces `mppx`'s dynamically imported `./internal/html.gen.js` (~1.06 MB raw / ~279 KB gzip) with an empty virtual module. This cuts the production Worker upload size from ~3.27 MiB (~902 KiB gzip) to **~2.21 MiB (~632 KiB gzip)**.
+
+---
+
 ## Remaining Cutover Checklist
 
 1. **Upload runtime secrets & env vars to the `oboe` Worker:**
@@ -59,7 +66,7 @@ NEXT_PUBLIC_CONVEX_URL="" NEXT_PUBLIC_CONVEX_SITE_URL="" npm run deploy:vinext
    ```bash
    npx cf deploy --secrets-file .secrets.json
    ```
-   *(Or for single secret updates, per the `cf-cli` guide: `npx wrangler secret put <KEY> --name oboe`.)*
+   *(Inspect exact secret/config subcommands with `cf cli search "workers secrets"`.)*
 
 2. **Switch DNS nameservers at Name.com (registrar) for `oboe.sh`:**
    Replace `ns1.vercel-dns.com` / `ns2.vercel-dns.com` with:

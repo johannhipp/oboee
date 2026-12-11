@@ -125,3 +125,10 @@ Edge HTTP/2 Rapid Reset Mitigation        │ ┌─ funding ──────�
 - `/new` (`src/components/new-rfs-form.tsx`): `AsciiBox("create")` (title, description, scope, tags, funding goal) + live `AsciiBox("preview")` showing exact `MarketplaceRow`.
 - `/me` (`src/app/me/page.tsx`): Header + wallet `CopyText`, `AsciiBox("unsettled earnings")` (aggregate testnet pathUSD + per-asset/protocol breakdown + `PayoutWalletForm`), followed by stacked `my requests`, `contributions`, and `purchased` boxes.
 - `/docs` (`src/app/docs/page.tsx`): `AsciiBox("recommended")` agent `CopyBox` + `AsciiBox("endpoints")` auto-rendered directly from `API_ROUTE_CONTRACT` (`src/lib/api/contract.ts`).
+
+---
+
+## 6. UX Creep & Mobile Verification Log
+
+- **Wave 1–10 Posture (Zero UX Creep Confirmed):** All hardening, dual-rail x402 parity, Cloudflare Workers migration, Durable Object replay protection, bundle stripping, and Convex read-wave improvements were implemented without altering page chrome, visual tokens, or component layouts.
+- **Playwright Mobile Viewport Verification (`390x844`, `e2e/mvp.spec.ts` `"mobile public pages"`):** Passed against `/` (Home), `/browse`, `/docs`, and `/sign-in` with **0 horizontal overflow**, verifying that the ASCII hero, pill header, copy surfaces, and table rows stay intact at mobile widths.
