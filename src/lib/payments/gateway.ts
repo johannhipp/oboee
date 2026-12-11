@@ -100,6 +100,7 @@ export const handlePaidRequest = async (input: {
   const startedAt = Date.now();
   const requestUrl = new URL(input.request.url);
   const realm = requestUrl.hostname;
+  const routeScope = `${input.request.method.toUpperCase()} ${requestUrl.pathname}`;
   const protocol = detectIncomingPaymentProtocol(input.request.headers);
   const x402Config = readX402ServerConfiguration();
   const expectedPrincipal = input.principalUserId ?? input.externalId;
@@ -175,6 +176,7 @@ export const handlePaidRequest = async (input: {
       {
         amount: input.amountDecimal,
         description: input.description,
+        scope: routeScope,
         ...(input.externalId ? { externalId: input.externalId } : {}),
       },
       async (paidRequest: Request) => {
@@ -183,17 +185,19 @@ export const handlePaidRequest = async (input: {
         if (
           payment.amountBaseUnits !== input.amountBaseUnits ||
           payment.currencyAddress.toLowerCase() !==
-            mppNetwork.currency.toLowerCase()
+            mppNetwork.currency.toLowerCase() ||
+          (payment.recipient !== undefined &&
+            payment.recipient.toLowerCase() !== mppNetwork.recipient.toLowerCase())
         ) {
           logEvent("warn", "payment.failed", {
             ...(input.requestId ? { requestId: input.requestId } : {}),
             paymentProtocol: "mpp",
             network: mppNetwork.caip2,
-            reason: "amount_or_currency_mismatch",
+            reason: "amount_currency_or_recipient_mismatch",
           });
           throw new HttpProblem(
             "PAYMENT_MISMATCH",
-            "Verified MPP payment did not match expected amount or currency.",
+            "Verified MPP payment did not match expected amount, currency, or recipient.",
             402,
           );
         }
@@ -254,7 +258,7 @@ export const handlePaidRequest = async (input: {
     const mppChallenge = await mppx.challenge.tempo.charge({
       amount: input.amountDecimal,
       description: input.description,
-      scope: `${input.request.method.toUpperCase()} ${requestUrl.pathname}`,
+      scope: routeScope,
       ...(input.externalId ? { externalId: input.externalId } : {}),
     });
     headers.set("WWW-Authenticate", resolvedMpp.serializeChallenge(mppChallenge));
