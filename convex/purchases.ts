@@ -6,6 +6,7 @@ import type { PaymentProtocol } from "../shared/domain/status";
 import { authComponent } from "./auth";
 import { getNetworkMode } from "./lib/env";
 import {
+  assertNoReceiptReplay,
   assertPaymentEventCompatible,
   paymentIdempotencyConflict,
   type PaymentPrincipal,
@@ -41,17 +42,24 @@ export const applyPurchasePayment = async (
   principal: PaymentPrincipal,
 ) => {
   const currencyAddress = args.currencyAddress.trim().toLowerCase();
+  const receiptReference = args.receiptReference.trim().toLowerCase();
   const network = args.network?.trim().toLowerCase() || undefined;
   const skillId = ctx.db.normalizeId("skills", args.skillId);
   if (!skillId) {
     throw new ConvexError({ code: "NOT_FOUND", message: "Skill not found." });
   }
 
+  await assertNoReceiptReplay(ctx, {
+    challengeId: args.challengeId,
+    receiptReference,
+    ...(network ? { network } : {}),
+  });
+
   const expectedPaymentEvent = {
     type: "buy" as const,
     resourceId: skillId,
     challengeId: args.challengeId,
-    receiptReference: args.receiptReference,
+    receiptReference,
     amountBaseUnits: args.amountBaseUnits,
     currencyAddress,
     ...(network ? { network } : {}),
@@ -77,7 +85,7 @@ export const applyPurchasePayment = async (
       existingChallenge.skillId === skillId &&
       existingChallenge.amountBaseUnits === args.amountBaseUnits &&
       existingChallenge.currencyAddress === currencyAddress &&
-      existingChallenge.receiptReference === args.receiptReference &&
+      existingChallenge.receiptReference.toLowerCase() === receiptReference &&
       principalMatches(existingChallenge, principal);
     if (!isExactRetry) {
       paymentIdempotencyConflict();
@@ -148,7 +156,7 @@ export const applyPurchasePayment = async (
     ...(network ? { network } : {}),
     ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
     challengeId: args.challengeId,
-    receiptReference: args.receiptReference,
+    receiptReference,
   });
 
   const currentPurchaseCount =
@@ -357,7 +365,8 @@ export const verifyReceiptAccess = query({
       skill.status !== "published" ||
       !purchase ||
       purchase.skillId !== skill._id ||
-      purchase.receiptReference !== args.receiptReference
+      purchase.receiptReference.toLowerCase() !==
+        args.receiptReference.trim().toLowerCase()
     ) {
       return { valid: false as const };
     }

@@ -8,7 +8,10 @@ import {
   PaymentConfigurationError,
   readMaxPaymentBaseUnits,
   readMppServerConfiguration,
+  readMppServerConfigurationOptional,
   readNetworkMode,
+  readServerCommandSecret,
+  readX402ServerConfiguration,
 } from "./env/server";
 import {
   TEMPO_MAINNET_CHAIN_ID,
@@ -90,11 +93,19 @@ export const getActiveMppNetworkInfo = () => {
   };
 };
 
-export const getServerCommandSecret = () =>
-  readMppServerConfiguration().serverCommandSecret;
+export const getServerCommandSecret = () => readServerCommandSecret();
 
-export const getMppFundingTokenAddress = () =>
-  readMppServerConfiguration().currency;
+export const getMppFundingTokenAddress = () => {
+  const mppConfig = readMppServerConfigurationOptional();
+  if (mppConfig) {
+    return mppConfig.currency;
+  }
+  const x402Config = readX402ServerConfiguration();
+  if (x402Config) {
+    return x402Config.asset;
+  }
+  throw new PaymentConfigurationError("No payment currency is configured.");
+};
 
 export const getActiveMaxPaymentBaseUnits = () => readMaxPaymentBaseUnits();
 

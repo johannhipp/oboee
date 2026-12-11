@@ -1,10 +1,18 @@
 import { Types as X402Types } from "mppx/x402";
 
 import type { PaymentProtocol } from "../../../shared/domain/status";
+import { HttpProblem } from "../api/http";
 import { readVerifiedPayment } from "../api/payment";
-import { readX402ServerConfiguration } from "../env/server";
+import {
+  readMppServerConfigurationOptional,
+  readX402ServerConfiguration,
+} from "../env/server";
 import { getActiveMppNetworkInfo, getMppx } from "../mpp";
 import { buildX402Challenge, verifyAndSettleX402Payment } from "./x402";
+import {
+  X402_BINDING_HEADER,
+  createX402BindingToken,
+} from "./x402-binding";
 
 export type VerifiedGatewayPayment = {
   amountBaseUnits: bigint;
@@ -20,13 +28,24 @@ export const detectIncomingPaymentProtocol = (
   headers: Headers,
 ): PaymentProtocol | null => {
   const authorization = headers.get("Authorization");
-  if (authorization && /^Payment\s/i.test(authorization)) {
+  const hasMpp = Boolean(authorization && /^Payment\s/i.test(authorization));
+  const hasX402 = Boolean(
+    headers.get(X402Types.paymentSignatureHeader)?.trim() ||
+      headers.get(X402Types.legacyPaymentSignatureHeader)?.trim(),
+  );
+
+  if (hasMpp && hasX402) {
+    throw new HttpProblem(
+      "INVALID_PAYMENT_HEADERS",
+      "Send only one payment protocol header per request.",
+      400,
+    );
+  }
+
+  if (hasMpp) {
     return "mpp";
   }
-  if (
-    headers.get(X402Types.paymentSignatureHeader) ||
-    headers.get(X402Types.legacyPaymentSignatureHeader)
-  ) {
+  if (hasX402) {
     return "x402";
   }
   return null;
@@ -58,29 +77,48 @@ export const handlePaidRequest = async (input: {
   x402Fetch?: typeof fetch;
 }): Promise<Response> => {
   const protocol = detectIncomingPaymentProtocol(input.request.headers);
+  const mppConfig = readMppServerConfigurationOptional();
+  const x402Config = readX402ServerConfiguration();
 
   if (protocol === "x402") {
+    if (!x402Config) {
+      throw new HttpProblem(
+        "PAYMENT_UNAVAILABLE",
+        "x402 payment processing is not configured.",
+        503,
+      );
+    }
     const verified = await verifyAndSettleX402Payment(input.request, {
       amountBaseUnits: input.amountBaseUnits,
       resourceUrl: input.request.url,
       description: input.description,
+      config: x402Config,
       fetchImpl: input.x402Fetch,
     });
+    const principalUserId = verified.principalUserId ?? input.principalUserId;
     const appResponse = await input.onVerified({
       amountBaseUnits: verified.amountBaseUnits,
       currencyAddress: verified.currencyAddress,
       challengeId: verified.challengeId,
       receiptReference: verified.receiptReference,
-      ...(input.principalUserId
-        ? { principalUserId: input.principalUserId }
-        : {}),
+      ...(principalUserId ? { principalUserId } : {}),
       paymentProtocol: "x402",
       network: verified.network,
     });
-    return cloneResponseWithHeaders(appResponse, verified.responseHeaders);
+    return cloneResponseWithHeaders(appResponse, {
+      ...verified.responseHeaders,
+      "Cache-Control": "no-store",
+    });
   }
 
   if (protocol === "mpp") {
+    if (!mppConfig) {
+      throw new HttpProblem(
+        "PAYMENT_UNAVAILABLE",
+        "MPP payment processing is disabled.",
+        503,
+      );
+    }
     const mppNetwork = getActiveMppNetworkInfo();
     const paidHandler = getMppx().charge({
       amount: input.amountDecimal,
@@ -102,39 +140,36 @@ export const handlePaidRequest = async (input: {
         network: mppNetwork.caip2,
       });
     });
-    return paidHandler(input.request);
+    const paidResponse = await paidHandler(input.request);
+    return cloneResponseWithHeaders(paidResponse, {
+      "Cache-Control": "no-store",
+    });
   }
 
-  // Unpaid request: return a single unified 402 carrying BOTH MPP and x402 challenges.
-  const mppNetwork = getActiveMppNetworkInfo();
-  const mpp402 = await getMppx().charge({
-    amount: input.amountDecimal,
-    description: input.description,
-    ...(input.externalId ? { externalId: input.externalId } : {}),
-  })(() => new Response("ok"))(input.request);
-
-  const headers = new Headers(mpp402.headers);
-  headers.set("Content-Type", "application/json");
-  headers.set("Cache-Control", "no-store");
-  headers.set(
-    "Vary",
-    "Authorization, PAYMENT-SIGNATURE, X-PAYMENT, X-Oboe-Access-Token",
-  );
-
-  const x402Config = readX402ServerConfiguration();
-  const x402Challenge = buildX402Challenge({
-    amountBaseUnits: input.amountBaseUnits,
-    resourceUrl: input.request.url,
-    description: input.description,
-    config: x402Config,
-  });
-
-  if (x402Challenge) {
-    headers.set(x402Challenge.headerName, x402Challenge.headerValue);
+  if (!mppConfig && !x402Config) {
+    throw new HttpProblem(
+      "PAYMENT_UNAVAILABLE",
+      "No payment protocol is configured.",
+      503,
+    );
   }
 
-  const accepts = [
-    {
+  const headers = new Headers();
+  const accepts: Array<Record<string, unknown>> = [];
+  const protocols: PaymentProtocol[] = [];
+
+  if (mppConfig) {
+    const mppNetwork = getActiveMppNetworkInfo();
+    const mpp402 = await getMppx().charge({
+      amount: input.amountDecimal,
+      description: input.description,
+      ...(input.externalId ? { externalId: input.externalId } : {}),
+    })(() => new Response("ok"))(input.request);
+    for (const [key, value] of mpp402.headers.entries()) {
+      headers.set(key, value);
+    }
+    protocols.push("mpp");
+    accepts.push({
       protocol: "mpp",
       network: mppNetwork.caip2,
       networkName: mppNetwork.networkName,
@@ -142,24 +177,58 @@ export const handlePaidRequest = async (input: {
       recipient: mppNetwork.recipient,
       amountBaseUnits: input.amountBaseUnits.toString(),
       amountDecimal: input.amountDecimal,
-    },
-    ...(x402Challenge
-      ? [
-          {
-            protocol: "x402",
-            ...x402Challenge.requirements,
-          },
-        ]
-      : []),
-  ];
+    });
+  }
+
+  let principalBindingToken: string | undefined;
+  if (x402Config && input.externalId) {
+    principalBindingToken = await createX402BindingToken({
+      principalUserId: input.externalId,
+      resourcePath: new URL(input.request.url).pathname,
+      amountBaseUnits: input.amountBaseUnits,
+      network: x402Config.network,
+    });
+  }
+
+  const x402Challenge = buildX402Challenge({
+    amountBaseUnits: input.amountBaseUnits,
+    resourceUrl: input.request.url,
+    description: input.description,
+    config: x402Config,
+    ...(principalBindingToken ? { principalBindingToken } : {}),
+  });
+
+  if (x402Challenge) {
+    headers.set(x402Challenge.headerName, x402Challenge.headerValue);
+    if (principalBindingToken) {
+      headers.set(X402_BINDING_HEADER, principalBindingToken);
+    }
+    protocols.push("x402");
+    accepts.push({
+      protocol: "x402",
+      ...x402Challenge.requirements,
+    });
+  }
+
+  headers.set("Content-Type", "application/json");
+  headers.set("Cache-Control", "no-store");
+  headers.set(
+    "Vary",
+    "Authorization, PAYMENT-SIGNATURE, X-PAYMENT, X-Oboe-Access-Token, X-Oboe-Payment-Binding",
+  );
 
   return new Response(
     JSON.stringify({
       status: "payment_required",
-      message: "Payment required via MPP (WWW-Authenticate) or x402 (PAYMENT-REQUIRED).",
+      message:
+        protocols.length === 2
+          ? "Payment required via MPP (WWW-Authenticate) or x402 (PAYMENT-REQUIRED)."
+          : protocols[0] === "x402"
+            ? "Payment required via x402 (PAYMENT-REQUIRED)."
+            : "Payment required via MPP (WWW-Authenticate).",
       amountBaseUnits: input.amountBaseUnits.toString(),
       amountDecimal: input.amountDecimal,
-      protocols: x402Challenge ? ["mpp", "x402"] : ["mpp"],
+      protocols,
       accepts,
       ...(x402Challenge ? { x402: x402Challenge.paymentRequired } : {}),
     }),

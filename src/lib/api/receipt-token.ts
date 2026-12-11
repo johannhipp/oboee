@@ -62,9 +62,12 @@ export const createReceiptAccessToken = async (input: {
   return `${encodedPayload}.${toBase64Url(new Uint8Array(signature))}`;
 };
 
+const CLOCK_SKEW_MS = 60_000;
+
 export const verifyReceiptAccessToken = async (
   token: string,
   expectedSkillId: string,
+  now = Date.now(),
 ): Promise<ReceiptTokenPayload | null> => {
   const parts = token.trim().split(".");
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
@@ -103,7 +106,10 @@ export const verifyReceiptAccessToken = async (
       !parsed.purchaseId ||
       typeof parsed.receiptReference !== "string" ||
       !parsed.receiptReference ||
-      typeof parsed.iat !== "number"
+      typeof parsed.iat !== "number" ||
+      !Number.isSafeInteger(parsed.iat) ||
+      parsed.iat <= 0 ||
+      parsed.iat > now + CLOCK_SKEW_MS
     ) {
       return null;
     }

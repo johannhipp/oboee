@@ -38,7 +38,7 @@ export const createSignedPaymentServerCommand = async (
     amountBaseUnits: facts.amountBaseUnits.toString(),
     currencyAddress: facts.currencyAddress.trim().toLowerCase(),
     challengeId: facts.challengeId,
-    receiptReference: facts.receiptReference,
+    receiptReference: facts.receiptReference.trim().toLowerCase(),
     ...(facts.principalUserId
       ? { principalUserId: facts.principalUserId.trim() }
       : {}),

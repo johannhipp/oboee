@@ -5,6 +5,7 @@ import { isAllowedCurrencyForMode } from "../shared/domain/networks";
 import type { PaymentProtocol } from "../shared/domain/status";
 import { getNetworkMode } from "./lib/env";
 import {
+  assertNoReceiptReplay,
   assertPaymentEventCompatible,
   paymentIdempotencyConflict,
   type PaymentPrincipal,
@@ -40,11 +41,18 @@ export const applyContributionPayment = async (
   principal: PaymentPrincipal,
 ) => {
   const currencyAddress = args.currencyAddress.trim().toLowerCase();
+  const receiptReference = args.receiptReference.trim().toLowerCase();
   const network = args.network?.trim().toLowerCase() || undefined;
   const rfsId = ctx.db.normalizeId("rfs", args.rfsId);
   if (!rfsId) {
     throw new ConvexError({ code: "NOT_FOUND", message: "RFS not found." });
   }
+
+  await assertNoReceiptReplay(ctx, {
+    challengeId: args.challengeId,
+    receiptReference,
+    ...(network ? { network } : {}),
+  });
 
   const existingPaymentEvent = await ctx.db
     .query("paymentEvents")
@@ -64,7 +72,7 @@ export const applyContributionPayment = async (
       existingChallenge.rfsId === rfsId &&
       existingChallenge.amountBaseUnits === args.amountBaseUnits &&
       existingChallenge.currencyAddress === currencyAddress &&
-      existingChallenge.receiptReference === args.receiptReference &&
+      existingChallenge.receiptReference.toLowerCase() === receiptReference &&
       principalMatches(existingChallenge, principal);
     if (!isExactRetry) {
       paymentIdempotencyConflict();
@@ -79,7 +87,7 @@ export const applyContributionPayment = async (
       type: "fund",
       resourceId: rfsId,
       challengeId: args.challengeId,
-      receiptReference: args.receiptReference,
+      receiptReference,
       amountBaseUnits: args.amountBaseUnits,
       currencyAddress,
       ...(network ? { network } : {}),
@@ -91,7 +99,7 @@ export const applyContributionPayment = async (
         type: "fund",
         resourceId: rfsId,
         challengeId: args.challengeId,
-        receiptReference: args.receiptReference,
+        receiptReference,
         amountBaseUnits: args.amountBaseUnits,
         currencyAddress,
         ...(network ? { network } : {}),
@@ -122,7 +130,7 @@ export const applyContributionPayment = async (
       type: "fund",
       resourceId: rfsId,
       challengeId: args.challengeId,
-      receiptReference: args.receiptReference,
+      receiptReference,
       amountBaseUnits: args.amountBaseUnits,
       currencyAddress,
       ...(network ? { network } : {}),
@@ -153,7 +161,7 @@ export const applyContributionPayment = async (
       type: "fund",
       resourceId: rfsId,
       challengeId: args.challengeId,
-      receiptReference: args.receiptReference,
+      receiptReference,
       amountBaseUnits: args.amountBaseUnits,
       currencyAddress,
       ...(network ? { network } : {}),
@@ -164,7 +172,7 @@ export const applyContributionPayment = async (
       paymentEventId,
       rfsId: rfs._id,
       challengeId: args.challengeId,
-      receiptReference: args.receiptReference,
+      receiptReference,
       amountBaseUnits: args.amountBaseUnits,
       currencyAddress,
       ...(network ? { network } : {}),
@@ -215,7 +223,7 @@ export const applyContributionPayment = async (
     ...(network ? { network } : {}),
     ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
     challengeId: args.challengeId,
-    receiptReference: args.receiptReference,
+    receiptReference,
     status: "accepted",
   });
 
@@ -247,7 +255,7 @@ export const applyContributionPayment = async (
     type: "fund",
     resourceId: rfsId,
     challengeId: args.challengeId,
-    receiptReference: args.receiptReference,
+    receiptReference,
     amountBaseUnits: args.amountBaseUnits,
     currencyAddress,
     ...(network ? { network } : {}),

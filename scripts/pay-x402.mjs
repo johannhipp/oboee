@@ -23,7 +23,7 @@ const usage = () => {
 
 Usage:
   OBOE_EXPECTED_ESCROW_ADDRESS=<0x...> \\
-    node scripts/pay-x402.mjs [--dry-run] [--network testnet|mainnet] METHOD URL [JSON_BODY]
+    node scripts/pay-x402.mjs [--dry-run] [--network testnet|mainnet] [--binding <token>] METHOD URL [JSON_BODY]
 
 Environment:
   OBOE_EXPECTED_ESCROW_ADDRESS  Required nonzero recipient address to verify against payTo
@@ -37,6 +37,7 @@ Defaults to --network testnet (Base Sepolia eip155:84532, USDC, max 9000 base un
 const parseArgs = (argv) => {
   let dryRun = false;
   let networkMode = "testnet";
+  let bindingToken = "";
   const positional = [];
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -49,6 +50,9 @@ const parseArgs = (argv) => {
     } else if (arg === "--network") {
       networkMode = argv[i + 1] ?? "";
       i += 1;
+    } else if (arg === "--binding") {
+      bindingToken = argv[i + 1] ?? "";
+      i += 1;
     } else if (arg.startsWith("-")) {
       throw new Error(`Unknown flag: ${arg}`);
     } else {
@@ -59,6 +63,7 @@ const parseArgs = (argv) => {
   return {
     dryRun,
     networkMode,
+    bindingToken: bindingToken.trim(),
     method: positional[0] ?? "",
     url: positional[1] ?? "",
     body: positional[2] ?? "",
@@ -66,7 +71,7 @@ const parseArgs = (argv) => {
 };
 
 const main = async () => {
-  const { dryRun, networkMode, method, url, body } = parseArgs(
+  const { dryRun, networkMode, bindingToken, method, url, body } = parseArgs(
     process.argv.slice(2),
   );
 
@@ -173,6 +178,19 @@ const main = async () => {
     );
   }
 
+  const headerBinding = firstResponse.headers.get("X-Oboe-Payment-Binding")?.trim();
+  const effectiveBindingToken = bindingToken || headerBinding || "";
+
+  const initPaid = {
+    ...init,
+    headers: {
+      ...(init.headers ?? {}),
+      ...(effectiveBindingToken
+        ? { "X-Oboe-Payment-Binding": effectiveBindingToken }
+        : {}),
+    },
+  };
+
   console.error(
     `Verified x402 (${networkMode} ${profile.caip2}) challenge: ${amount.toString()} USDC base units to ${payTo}`,
   );
@@ -215,9 +233,9 @@ const main = async () => {
   const signatureHeaders = httpClient.encodePaymentSignatureHeader(paymentPayload);
 
   const paidResponse = await fetch(url, {
-    ...init,
+    ...initPaid,
     headers: {
-      ...(init.headers ?? {}),
+      ...(initPaid.headers ?? {}),
       ...signatureHeaders,
     },
   });
@@ -236,6 +254,10 @@ const main = async () => {
     );
   }
 
+  const accessTokenHeader = paidResponse.headers.get("X-Oboe-Access-Token");
+  if (accessTokenHeader) {
+    console.error(`X-Oboe-Access-Token: ${accessTokenHeader}`);
+  }
   console.error(`PAYMENT-RESPONSE: ${settlementHeader}`);
   process.stdout.write(await paidResponse.text());
 };

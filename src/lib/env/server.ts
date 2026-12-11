@@ -121,6 +121,16 @@ export const readMaxPaymentBaseUnits = (): bigint => {
   return BigInt(rawOverride);
 };
 
+export const readServerCommandSecret = () =>
+  requiredSecret("OBOE_SERVER_COMMAND_SECRET", process.env.OBOE_SERVER_COMMAND_SECRET);
+
+export const readMppServerConfigurationOptional = () => {
+  if (process.env.MPP_ENABLED?.trim().toLowerCase() === "false") {
+    return null;
+  }
+  return readMppServerConfiguration();
+};
+
 export const readMppServerConfiguration = () => {
   const mode = readNetworkMode();
   const profile = getNetworkProfile(mode);
@@ -187,10 +197,7 @@ export const readMppServerConfiguration = () => {
     recipient,
     rpcUrl,
     secretKey: requiredSecret("MPP_SECRET_KEY", process.env.MPP_SECRET_KEY),
-    serverCommandSecret: requiredSecret(
-      "OBOE_SERVER_COMMAND_SECRET",
-      process.env.OBOE_SERVER_COMMAND_SECRET,
-    ),
+    serverCommandSecret: readServerCommandSecret(),
   };
 };
 
