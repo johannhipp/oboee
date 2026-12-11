@@ -41,15 +41,32 @@ export default async function ProfilePage() {
         )}
       </div>
 
-      <AsciiBox title="unsettled testnet earnings">
+      <AsciiBox title="unsettled earnings">
         <p className="font-mono text-lg">
           <MoneyText
             baseUnits={dashboard.unsettledTestnetEarningsBaseUnits}
             currency="pathUSD"
           />
         </p>
-        <p className="text-xs font-mono text-muted-foreground mt-1 mb-4">
-          Accounting only; this MVP does not claim an on-chain payout has occurred.
+        {dashboard.unsettledEarningsByAsset.length > 0 ? (
+          <div className="mt-2 space-y-1 text-xs font-mono text-muted-foreground">
+            {dashboard.unsettledEarningsByAsset.map((asset) => (
+              <div
+                key={`${asset.network}-${asset.currencyAddress}-${asset.paymentProtocol ?? "default"}`}
+                className="flex items-center justify-between gap-2"
+              >
+                <span className="truncate">
+                  {asset.network}
+                  {asset.paymentProtocol ? ` · ${asset.paymentProtocol}` : ""}
+                  {` (${asset.entryCount})`}
+                </span>
+                <MoneyText baseUnits={asset.netAmountBaseUnits} />
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <p className="text-xs font-mono text-muted-foreground mt-2 mb-4">
+          Accounting only; this deployment does not claim an on-chain payout has occurred.
         </p>
         <PayoutWalletForm initialAddress={dashboard.user.walletAddress} />
       </AsciiBox>

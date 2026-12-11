@@ -81,13 +81,23 @@ export default async function Page({
           <p className="text-sm leading-relaxed mt-2 break-words">{rfs.description}</p>
         </AsciiBox>
 
-        {rfs.status === "published" && skill && (
-          <AsciiBox title="skill preview" className="mt-6">
+        {(rfs.status === "published" || rfs.status === "in_review") && skill && (
+          <AsciiBox
+            title={rfs.status === "in_review" ? "submission in review" : "skill preview"}
+            className="mt-6"
+          >
             <p className="text-sm leading-relaxed break-words">
               {skill.summary}
             </p>
+            {skill.contentSha256 ? (
+              <p className="text-xs text-muted-foreground mt-2 font-mono break-all">
+                sha256: {skill.contentSha256}
+              </p>
+            ) : null}
             <p className="text-xs text-muted-foreground mt-2 font-mono">
-              buy to read full skill
+              {rfs.status === "in_review"
+                ? "optimistic review window active before public purchase"
+                : "buy to read full skill"}
             </p>
           </AsciiBox>
         )}
@@ -101,7 +111,7 @@ export default async function Page({
           />
 
           <div className="mt-4 space-y-1 text-sm font-mono text-muted-foreground">
-            <p>{contributions.length} backers</p>
+            <p>{rfs.backerCount ?? contributions.length} backers</p>
             <p>
               created{" "}
               {new Date(rfs._creationTime).toLocaleDateString("en-US", {
@@ -110,6 +120,26 @@ export default async function Page({
                 year: "numeric",
               })}
             </p>
+            {rfs.status === "funded" && rfs.claimExpiresAt ? (
+              <p>
+                claim lease until{" "}
+                {new Date(rfs.claimExpiresAt).toLocaleDateString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                })}
+              </p>
+            ) : null}
+            {rfs.status === "in_review" && rfs.reviewEndsAt ? (
+              <p>
+                review ends{" "}
+                {new Date(rfs.reviewEndsAt).toLocaleString("en-US", {
+                  month: "short",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </p>
+            ) : null}
           </div>
 
           <ActionPanel actions={detail.availableActions} signedIn={signedIn} />

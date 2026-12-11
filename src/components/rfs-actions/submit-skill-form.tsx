@@ -20,8 +20,11 @@ export function SubmitSkillForm({ action }: { action: SubmitActionModel }) {
   const [markdown, setMarkdown] = useState("");
   const [tags, setTags] = useState("");
   const [price, setPrice] = useState("0.005");
-  const apiAction = useApiAction<void>({
-    successMessage: () => "Skill submitted and published.",
+  const apiAction = useApiAction<string>({
+    successMessage: (nextState) =>
+      nextState === "in_review"
+        ? "Skill submitted for optimistic review."
+        : "Skill submitted and published.",
     onSuccess: () => router.refresh(),
   });
 
@@ -45,6 +48,8 @@ export function SubmitSkillForm({ action }: { action: SubmitActionModel }) {
       if (!response.ok) {
         throw new Error(await responseErrorMessage(response));
       }
+      const payload = (await response.json()) as { nextState?: string };
+      return payload.nextState ?? "in_review";
     });
   };
 

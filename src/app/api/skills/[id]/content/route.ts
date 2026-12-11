@@ -3,6 +3,10 @@ import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
 import { ok, problem, responseFromError } from "@/lib/api/http";
 import { readVerifiedPayment } from "@/lib/api/payment";
+import {
+  createReceiptAccessToken,
+  verifyReceiptAccessToken,
+} from "@/lib/api/receipt-token";
 import { getToken } from "@/lib/auth-server";
 import { getMppx } from "@/lib/mpp";
 import { createSignedPaymentServerCommand } from "@/lib/server-command";
@@ -15,24 +19,42 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
+
+    const receiptAccessToken = request.headers.get("X-Oboe-Access-Token");
+    if (receiptAccessToken) {
+      const verifiedToken = await verifyReceiptAccessToken(receiptAccessToken, id);
+      if (verifiedToken) {
+        const receiptAccess = await fetchQuery(api.purchases.verifyReceiptAccess, {
+          skillId: id,
+          purchaseId: verifiedToken.purchaseId,
+          receiptReference: verifiedToken.receiptReference,
+        });
+        if (receiptAccess.valid) {
+          return ok({
+            resourceType: "skill",
+            resourceId: receiptAccess.skillId,
+            nextState: receiptAccess.status,
+            accessGranted: true,
+            contentMarkdown: receiptAccess.contentMarkdown,
+          });
+        }
+      }
+    }
+
     const token = await getToken();
     const convexOptions = token ? { token } : {};
-    const viewer = token
-      ? await fetchQuery(api.users.getViewer, {}, convexOptions)
-      : null;
-    const access = await fetchQuery(api.purchases.checkAccess, { skillId: id }, convexOptions);
+    const access = await fetchQuery(
+      api.purchases.getContentAccessContext,
+      { skillId: id },
+      convexOptions,
+    );
 
     if (!access.skill) {
       return problem("NOT_FOUND", "Skill not found.", 404);
     }
 
     if (access.hasAccess) {
-      const entitled = await fetchQuery(
-        api.purchases.readEntitledContent,
-        { skillId: id },
-        convexOptions,
-      );
-      if (!entitled) {
+      if (access.contentMarkdown === null) {
         return problem("FORBIDDEN", "Skill access could not be verified.", 403);
       }
       return ok({
@@ -40,7 +62,7 @@ export async function GET(
         resourceId: access.skill._id,
         nextState: access.skill.status,
         accessGranted: true,
-        contentMarkdown: entitled.contentMarkdown,
+        contentMarkdown: access.contentMarkdown,
       });
     }
 
@@ -62,7 +84,7 @@ export async function GET(
     const paidHandler = getMppx().charge({
       amount: chargeAmount,
       description: `Purchase skill ${id}`,
-      ...(viewer ? { externalId: viewer.userId } : {}),
+      ...(access.viewerUserId ? { externalId: access.viewerUserId } : {}),
     })(async (paidRequest: Request) => {
       const payment = readVerifiedPayment(paidRequest);
       const envelope = await createSignedPaymentServerCommand({
@@ -72,6 +94,7 @@ export async function GET(
         currencyAddress: payment.currencyAddress,
         challengeId: payment.challengeId,
         receiptReference: payment.receiptReference,
+        paymentProtocol: "mpp",
         ...(payment.principalUserId
           ? { principalUserId: payment.principalUserId }
           : {}),
@@ -85,15 +108,26 @@ export async function GET(
         throw new Error("Payment ingress returned the wrong operation.");
       }
 
-      return ok({
-        resourceType: "skill",
-        resourceId: access.skill._id,
-        nextState: access.skill.status,
-        accessGranted: purchase.accessGranted,
+      const accessToken = await createReceiptAccessToken({
+        skillId: access.skill!._id,
         purchaseId: purchase.purchaseId,
         receiptReference: payment.receiptReference,
-        contentMarkdown: purchase.contentMarkdown,
       });
+
+      return ok(
+        {
+          resourceType: "skill",
+          resourceId: access.skill!._id,
+          nextState: access.skill!.status,
+          accessGranted: purchase.accessGranted,
+          purchaseId: purchase.purchaseId,
+          receiptReference: payment.receiptReference,
+          accessToken,
+          contentMarkdown: purchase.contentMarkdown,
+        },
+        200,
+        { "X-Oboe-Access-Token": accessToken },
+      );
     });
 
     return paidHandler(request);

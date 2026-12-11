@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 
 import { query, type MutationCtx } from "./_generated/server";
+import type { PaymentProtocol } from "../shared/domain/status";
 import { authComponent } from "./auth";
 import {
   assertPaymentEventCompatible,
@@ -10,6 +11,7 @@ import {
 import { recordEarning } from "./lib/earnings";
 import { purchaseEarningSourceKey } from "./lib/rfsDomain";
 import { skillMetadataValidator, toSkillMetadata } from "./lib/skillMetadata";
+import { rfsDocValidator } from "./lib/validators";
 
 export type PurchasePaymentArgs = {
   skillId: string;
@@ -17,6 +19,8 @@ export type PurchasePaymentArgs = {
   currencyAddress: string;
   challengeId: string;
   receiptReference: string;
+  network?: string;
+  paymentProtocol?: PaymentProtocol;
 };
 
 const principalMatches = (
@@ -35,6 +39,7 @@ export const applyPurchasePayment = async (
   principal: PaymentPrincipal,
 ) => {
   const currencyAddress = args.currencyAddress.trim().toLowerCase();
+  const network = args.network?.trim().toLowerCase() || undefined;
   const skillId = ctx.db.normalizeId("skills", args.skillId);
   if (!skillId) {
     throw new ConvexError({ code: "NOT_FOUND", message: "Skill not found." });
@@ -47,6 +52,8 @@ export const applyPurchasePayment = async (
     receiptReference: args.receiptReference,
     amountBaseUnits: args.amountBaseUnits,
     currencyAddress,
+    ...(network ? { network } : {}),
+    ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
     status: "accepted",
   };
   const existingPaymentEvent = await ctx.db
@@ -107,16 +114,19 @@ export const applyPurchasePayment = async (
   if (!rfs) {
     throw new ConvexError({ code: "NOT_FOUND", message: "RFS not found." });
   }
-  if (currencyAddress !== rfs.fundingTokenAddress) {
-    throw new ConvexError({
-      code: "INVALID_CURRENCY",
-      message: "Purchase currency does not match the skill funding token.",
-    });
-  }
   if (args.amountBaseUnits !== skill.purchasePriceBaseUnits) {
     throw new ConvexError({
       code: "INVALID_AMOUNT",
       message: "Purchase amount must match the listed price.",
+    });
+  }
+  if (
+    !args.paymentProtocol &&
+    currencyAddress !== rfs.fundingTokenAddress
+  ) {
+    throw new ConvexError({
+      code: "INVALID_CURRENCY",
+      message: "Purchase currency does not match the skill funding token.",
     });
   }
 
@@ -127,8 +137,22 @@ export const applyPurchasePayment = async (
       : { anonymousPaymentReference: principal.paymentReference }),
     amountBaseUnits: args.amountBaseUnits,
     currencyAddress,
+    ...(network ? { network } : {}),
+    ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
     challengeId: args.challengeId,
     receiptReference: args.receiptReference,
+  });
+
+  const currentPurchaseCount =
+    skill.purchaseCount ??
+    (
+      await ctx.db
+        .query("purchases")
+        .withIndex("by_skill", (query) => query.eq("skillId", skill._id))
+        .collect()
+    ).length - 1;
+  await ctx.db.patch(skill._id, {
+    purchaseCount: currentPurchaseCount + 1,
   });
 
   if (principal.kind === "user") {
@@ -155,6 +179,8 @@ export const applyPurchasePayment = async (
     purchaseId,
     grossAmountBaseUnits: args.amountBaseUnits,
     currencyAddress,
+    ...(network ? { network } : {}),
+    ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
   });
   await ctx.db.insert("paymentEvents", expectedPaymentEvent);
 
@@ -236,6 +262,103 @@ export const readEntitledContent = query({
       skillId: skill._id,
       contentMarkdown: skill.contentMarkdown,
       status: "published" as const,
+    };
+  },
+});
+
+export const getContentAccessContext = query({
+  args: { skillId: v.string() },
+  returns: v.object({
+    viewerUserId: v.union(v.string(), v.null()),
+    skill: v.union(skillMetadataValidator, v.null()),
+    rfs: v.union(rfsDocValidator, v.null()),
+    hasAccess: v.boolean(),
+    contentMarkdown: v.union(v.string(), v.null()),
+  }),
+  handler: async (ctx, args) => {
+    const skillId = ctx.db.normalizeId("skills", args.skillId);
+    const skill = skillId ? await ctx.db.get(skillId) : null;
+    const viewer = await authComponent.safeGetAuthUser(ctx);
+    const viewerUserId = viewer?._id ?? null;
+    if (!skill) {
+      return {
+        viewerUserId,
+        skill: null,
+        rfs: null,
+        hasAccess: false,
+        contentMarkdown: null,
+      };
+    }
+
+    const rfs = await ctx.db.get(skill.rfsId);
+    let hasAccess = false;
+    if (viewerUserId) {
+      if (skill.authorUserId === viewerUserId) {
+        hasAccess = true;
+      } else {
+        const grant = await ctx.db
+          .query("accessGrants")
+          .withIndex("by_user_skill", (query) =>
+            query.eq("userId", viewerUserId).eq("skillId", skill._id),
+          )
+          .unique();
+        hasAccess = Boolean(grant);
+      }
+    }
+
+    return {
+      viewerUserId,
+      skill: toSkillMetadata(skill),
+      rfs: rfs ?? null,
+      hasAccess,
+      contentMarkdown:
+        hasAccess && skill.status === "published" ? skill.contentMarkdown : null,
+    };
+  },
+});
+
+export const verifyReceiptAccess = query({
+  args: {
+    skillId: v.string(),
+    purchaseId: v.string(),
+    receiptReference: v.string(),
+  },
+  returns: v.union(
+    v.object({
+      valid: v.literal(true),
+      skillId: v.id("skills"),
+      status: v.literal("published"),
+      contentMarkdown: v.string(),
+    }),
+    v.object({
+      valid: v.literal(false),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const skillId = ctx.db.normalizeId("skills", args.skillId);
+    const purchaseId = ctx.db.normalizeId("purchases", args.purchaseId);
+    if (!skillId || !purchaseId) {
+      return { valid: false as const };
+    }
+    const [skill, purchase] = await Promise.all([
+      ctx.db.get(skillId),
+      ctx.db.get(purchaseId),
+    ]);
+    if (
+      !skill ||
+      skill.status !== "published" ||
+      !purchase ||
+      purchase.skillId !== skill._id ||
+      purchase.receiptReference !== args.receiptReference
+    ) {
+      return { valid: false as const };
+    }
+
+    return {
+      valid: true as const,
+      skillId: skill._id,
+      status: "published" as const,
+      contentMarkdown: skill.contentMarkdown,
     };
   },
 });

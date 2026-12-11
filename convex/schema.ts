@@ -6,6 +6,8 @@ import {
   earningEntryFields,
   paymentEventFields,
   purchaseFields,
+  refundObligationFields,
+  reviewDecisionFields,
   rfsFields,
   skillFields,
 } from "./lib/validators";
@@ -55,4 +57,13 @@ export default defineSchema({
   paymentEvents: defineTable(paymentEventFields)
     .index("by_challengeId", ["challengeId"])
     .index("by_type_resource", ["type", "resourceId"]),
+
+  reviewDecisions: defineTable(reviewDecisionFields)
+    .index("by_rfs", ["rfsId"])
+    .index("by_skill", ["skillId"])
+    .index("by_rfs_reviewer", ["rfsId", "reviewerUserId"]),
+
+  refundObligations: defineTable(refundObligationFields)
+    .index("by_challengeId", ["challengeId"])
+    .index("by_status", ["status"]),
 });

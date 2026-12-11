@@ -1,5 +1,7 @@
 import { ConvexError } from "convex/values";
 
+import type { PaymentProtocol } from "../../shared/domain/status";
+
 type PaymentEventFacts = {
   type: "fund" | "buy";
   resourceId: string;
@@ -7,6 +9,8 @@ type PaymentEventFacts = {
   receiptReference: string;
   amountBaseUnits: bigint;
   currencyAddress: string;
+  network?: string;
+  paymentProtocol?: PaymentProtocol;
   status: string;
 };
 
@@ -31,6 +35,9 @@ export const assertPaymentEventCompatible = (
     existing.receiptReference !== expected.receiptReference ||
     existing.amountBaseUnits !== expected.amountBaseUnits ||
     existing.currencyAddress !== expected.currencyAddress ||
+    (expected.network !== undefined && existing.network !== expected.network) ||
+    (expected.paymentProtocol !== undefined &&
+      existing.paymentProtocol !== expected.paymentProtocol) ||
     existing.status !== expected.status
   ) {
     throw idempotencyConflict();

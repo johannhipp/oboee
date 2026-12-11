@@ -36,6 +36,9 @@ export async function POST(
 
     return okWrite("rfs", result.rfsId, result.nextState, {
       skillId: result.skillId,
+      ...(result.reviewEndsAt !== undefined
+        ? { reviewEndsAt: result.reviewEndsAt }
+        : {}),
     });
   } catch (error) {
     return responseFromError(error);

@@ -6,14 +6,29 @@ import { rfsStatusValidator } from "./lib/validators";
 
 const MAX_PAGE_SIZE = 50;
 const DEFAULT_PAGE_SIZE = 24;
-const MAX_SCAN_PER_KIND = 100;
+const MAX_SCAN_PER_KIND = 500;
+
+export const MARKETPLACE_SORTS = [
+  "recent",
+  "bounty",
+  "nearly_funded",
+  "popular",
+] as const;
+export type MarketplaceSort = (typeof MARKETPLACE_SORTS)[number];
+
+export const marketplaceSortValidator = v.union(
+  v.literal("recent"),
+  v.literal("bounty"),
+  v.literal("nearly_funded"),
+  v.literal("popular"),
+);
 
 export const marketplaceRequestValidator = v.object({
   kind: v.literal("request"),
   itemId: v.string(),
   rfsId: v.id("rfs"),
   detailHref: v.string(),
-  status: v.union(v.literal("open"), v.literal("funded")),
+  status: v.union(v.literal("open"), v.literal("funded"), v.literal("in_review")),
   authorUserId: v.string(),
   authorLabel: v.string(),
   title: v.string(),
@@ -25,6 +40,9 @@ export const marketplaceRequestValidator = v.object({
   fundingThresholdBaseUnits: v.int64(),
   minimumContributionBaseUnits: v.int64(),
   currentAmountBaseUnits: v.int64(),
+  backerCount: v.number(),
+  claimExpiresAt: v.optional(v.number()),
+  reviewEndsAt: v.optional(v.number()),
 });
 
 export const marketplaceSkillValidator = v.object({
@@ -44,6 +62,7 @@ export const marketplaceSkillValidator = v.object({
   createdAt: v.number(),
   currencyAddress: v.string(),
   purchasePriceBaseUnits: v.int64(),
+  purchaseCount: v.number(),
 });
 
 export const marketplaceItemValidator = v.union(
@@ -56,18 +75,38 @@ export type MarketplaceItem = Infer<typeof marketplaceItemValidator>;
 const authorLabel = (userId: string) =>
   userId.length > 12 ? `${userId.slice(0, 10)}…` : userId;
 
-const matchesSearch = (item: MarketplaceItem, normalizedQuery: string) => {
-  if (!normalizedQuery) {
-    return true;
+const tokenizeQuery = (rawQuery: string) =>
+  rawQuery
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+
+const scoreSearch = (item: MarketplaceItem, tokens: string[]): number => {
+  if (tokens.length === 0) {
+    return 0;
   }
-  const fields = [
-    item.title,
-    item.description,
-    item.scope,
-    item.tags.join(" "),
-    item.kind === "skill" ? item.summary : "",
-  ];
-  return fields.some((field) => field.toLowerCase().includes(normalizedQuery));
+
+  const title = item.title.toLowerCase();
+  const tags = item.tags.join(" ").toLowerCase();
+  const summary = item.kind === "skill" ? item.summary.toLowerCase() : "";
+  const description = item.description.toLowerCase();
+  const scope = item.scope.toLowerCase();
+
+  let totalScore = 0;
+  for (const token of tokens) {
+    let tokenScore = 0;
+    if (title.includes(token)) tokenScore += 5;
+    if (tags.includes(token)) tokenScore += 4;
+    if (summary.includes(token)) tokenScore += 3;
+    if (description.includes(token)) tokenScore += 2;
+    if (scope.includes(token)) tokenScore += 1;
+    if (tokenScore === 0) {
+      return -1;
+    }
+    totalScore += tokenScore;
+  }
+  return totalScore;
 };
 
 const parsePagination = (cursor: string | undefined, requestedLimit?: number) => {
@@ -97,6 +136,63 @@ const parsePagination = (cursor: string | undefined, requestedLimit?: number) =>
   return { limit, offset };
 };
 
+const itemBountyValue = (item: MarketplaceItem): bigint =>
+  item.kind === "request"
+    ? item.fundingThresholdBaseUnits
+    : item.purchasePriceBaseUnits;
+
+const itemFundingRatioBps = (item: MarketplaceItem): number => {
+  if (item.kind !== "request" || item.fundingThresholdBaseUnits <= BigInt(0)) {
+    return -1;
+  }
+  const bps =
+    (item.currentAmountBaseUnits * BigInt(10_000)) / item.fundingThresholdBaseUnits;
+  return Number(bps);
+};
+
+const itemPopularity = (item: MarketplaceItem): number =>
+  item.kind === "request" ? item.backerCount : item.purchaseCount;
+
+const compareItems = (
+  left: MarketplaceItem,
+  right: MarketplaceItem,
+  leftScore: number,
+  rightScore: number,
+  sort: MarketplaceSort,
+) => {
+  if (leftScore !== rightScore) {
+    return rightScore - leftScore;
+  }
+
+  switch (sort) {
+    case "bounty": {
+      const diff = itemBountyValue(right) - itemBountyValue(left);
+      if (diff !== BigInt(0)) {
+        return diff > BigInt(0) ? 1 : -1;
+      }
+      break;
+    }
+    case "nearly_funded": {
+      const ratioDiff = itemFundingRatioBps(right) - itemFundingRatioBps(left);
+      if (ratioDiff !== 0) {
+        return ratioDiff;
+      }
+      break;
+    }
+    case "popular": {
+      const popDiff = itemPopularity(right) - itemPopularity(left);
+      if (popDiff !== 0) {
+        return popDiff;
+      }
+      break;
+    }
+    case "recent":
+      break;
+  }
+
+  return right.createdAt - left.createdAt || left.itemId.localeCompare(right.itemId);
+};
+
 export const list = query({
   args: {
     status: v.optional(rfsStatusValidator),
@@ -104,6 +200,7 @@ export const list = query({
     tags: v.optional(v.array(v.string())),
     authorId: v.optional(v.string()),
     kind: v.optional(v.union(v.literal("request"), v.literal("skill"))),
+    sort: v.optional(marketplaceSortValidator),
     cursor: v.optional(v.string()),
     limit: v.optional(v.number()),
   },
@@ -113,8 +210,16 @@ export const list = query({
     isDone: v.boolean(),
   }),
   handler: async (ctx, args) => {
+    if (args.status === "cancelled") {
+      throw new ConvexError({
+        code: "INVALID_STATUS",
+        message: "Cancelled requests are excluded from the public catalog.",
+      });
+    }
+
     const { limit, offset } = parsePagination(args.cursor, args.limit);
-    const normalizedQuery = args.q?.trim().toLowerCase() ?? "";
+    const sort: MarketplaceSort = args.sort ?? "recent";
+    const queryTokens = tokenizeQuery(args.q ?? "");
     const requiredTags = normalizeTags(args.tags ?? []);
     const includeRequests =
       args.kind !== "skill" && args.status !== "published";
@@ -126,7 +231,7 @@ export const list = query({
       ? args.status === "published"
         ? []
         : [args.status]
-      : (["open", "funded"] as const);
+      : (["open", "funded", "in_review"] as const);
     const requestPages = includeRequests
       ? await Promise.all(
           requestStatuses.map((status) =>
@@ -141,7 +246,7 @@ export const list = query({
     const requests: MarketplaceItem[] = requestPages
       .flat()
       .flatMap((rfs) =>
-        rfs.status === "published"
+        rfs.status === "published" || rfs.status === "cancelled"
           ? []
           : [
               {
@@ -161,6 +266,13 @@ export const list = query({
                 fundingThresholdBaseUnits: rfs.fundingThresholdBaseUnits,
                 minimumContributionBaseUnits: rfs.minimumContributionBaseUnits,
                 currentAmountBaseUnits: rfs.currentAmountBaseUnits,
+                backerCount: rfs.backerCount ?? 0,
+                ...(rfs.claimExpiresAt !== undefined
+                  ? { claimExpiresAt: rfs.claimExpiresAt }
+                  : {}),
+                ...(rfs.reviewEndsAt !== undefined
+                  ? { reviewEndsAt: rfs.reviewEndsAt }
+                  : {}),
               },
             ],
       );
@@ -196,33 +308,37 @@ export const list = query({
             createdAt: skill._creationTime,
             currencyAddress: rfs.fundingTokenAddress,
             purchasePriceBaseUnits: skill.purchasePriceBaseUnits,
+            purchaseCount: skill.purchaseCount ?? 0,
           };
         }),
       )
     ).filter((item): item is MarketplaceItem => item !== null);
 
-    const filtered = [...requests, ...skills]
-      .filter((item) => {
+    const scored = [...requests, ...skills]
+      .flatMap((item) => {
         if (args.authorId && item.authorUserId !== args.authorId) {
-          return false;
+          return [];
         }
         if (
           requiredTags.length > 0 &&
           !requiredTags.every((tag) => item.tags.includes(tag))
         ) {
-          return false;
+          return [];
         }
-        return matchesSearch(item, normalizedQuery);
+        const score = scoreSearch(item, queryTokens);
+        if (score < 0) {
+          return [];
+        }
+        return [{ item, score }];
       })
-      .sort(
-        (left, right) =>
-          right.createdAt - left.createdAt ||
-          left.itemId.localeCompare(right.itemId),
-      );
+      .sort((left, right) =>
+        compareItems(left.item, right.item, left.score, right.score, sort),
+      )
+      .map((entry) => entry.item);
 
-    const items = filtered.slice(offset, offset + limit);
+    const items = scored.slice(offset, offset + limit);
     const nextOffset = offset + items.length;
-    const isDone = nextOffset >= filtered.length;
+    const isDone = nextOffset >= scored.length;
     return {
       items,
       nextCursor: isDone ? null : nextOffset.toString(),

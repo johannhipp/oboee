@@ -3,7 +3,7 @@ import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { splitPlatformFee } from "../../shared/domain/money";
-import type { EarningSourceKind } from "../../shared/domain/status";
+import type { EarningSourceKind, PaymentProtocol } from "../../shared/domain/status";
 
 type EarningInput = {
   sourceKey: string;
@@ -13,10 +13,13 @@ type EarningInput = {
   purchaseId?: Id<"purchases">;
   grossAmountBaseUnits: bigint;
   currencyAddress: string;
+  network?: string;
+  paymentProtocol?: PaymentProtocol;
 };
 
 export const recordEarning = async (ctx: MutationCtx, input: EarningInput) => {
   const currencyAddress = input.currencyAddress.trim().toLowerCase();
+  const network = input.network?.trim().toLowerCase() || undefined;
   const { platformFeeBaseUnits, netAmountBaseUnits } = splitPlatformFee(
     input.grossAmountBaseUnits,
   );
@@ -36,7 +39,10 @@ export const recordEarning = async (ctx: MutationCtx, input: EarningInput) => {
       existing.grossAmountBaseUnits !== input.grossAmountBaseUnits ||
       existing.platformFeeBaseUnits !== platformFeeBaseUnits ||
       existing.netAmountBaseUnits !== netAmountBaseUnits ||
-      existing.currencyAddress !== currencyAddress
+      existing.currencyAddress !== currencyAddress ||
+      (network !== undefined && existing.network !== network) ||
+      (input.paymentProtocol !== undefined &&
+        existing.paymentProtocol !== input.paymentProtocol)
     ) {
       throw new ConvexError({
         code: "IDEMPOTENCY_CONFLICT",
@@ -63,5 +69,7 @@ export const recordEarning = async (ctx: MutationCtx, input: EarningInput) => {
     platformFeeBaseUnits,
     netAmountBaseUnits,
     currencyAddress,
+    ...(network ? { network } : {}),
+    ...(input.paymentProtocol ? { paymentProtocol: input.paymentProtocol } : {}),
   });
 };

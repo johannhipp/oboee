@@ -1,14 +1,81 @@
 import { v } from "convex/values";
 
 import { mutation, query } from "./_generated/server";
+import { TEMPO_MODERATO_PATH_USD } from "../shared/domain/tempo";
 import { authComponent } from "./auth";
 import { requireAuthedUser } from "./lib/auth";
-import { rfsStatusValidator } from "./lib/validators";
+import { paymentProtocolValidator, rfsStatusValidator } from "./lib/validators";
 import { savePayoutWalletPreference } from "./lib/wallet";
 
 export const sumUnsettledTestnetEarningsBaseUnits = (
-  rows: ReadonlyArray<{ netAmountBaseUnits: bigint }>,
-) => rows.reduce((sum, row) => sum + row.netAmountBaseUnits, BigInt(0));
+  rows: ReadonlyArray<{
+    netAmountBaseUnits: bigint;
+    currencyAddress?: string;
+    network?: string;
+  }>,
+) =>
+  rows.reduce((sum, row) => {
+    const isTestnetRow =
+      row.network === undefined ||
+      row.network === "eip155:42431" ||
+      row.network === "eip155:84532";
+    const isDefaultOrTestnetCurrency =
+      row.currencyAddress === undefined ||
+      row.currencyAddress.toLowerCase() === TEMPO_MODERATO_PATH_USD ||
+      row.network === "eip155:84532";
+    return isTestnetRow && isDefaultOrTestnetCurrency
+      ? sum + row.netAmountBaseUnits
+      : sum;
+  }, BigInt(0));
+
+export const aggregateEarningsByAsset = (
+  rows: ReadonlyArray<{
+    currencyAddress: string;
+    network?: string;
+    paymentProtocol?: "mpp" | "x402";
+    grossAmountBaseUnits: bigint;
+    platformFeeBaseUnits: bigint;
+    netAmountBaseUnits: bigint;
+  }>,
+) => {
+  const groups = new Map<
+    string,
+    {
+      network: string;
+      currencyAddress: string;
+      paymentProtocol?: "mpp" | "x402";
+      grossAmountBaseUnits: bigint;
+      platformFeeBaseUnits: bigint;
+      netAmountBaseUnits: bigint;
+      entryCount: number;
+    }
+  >();
+
+  for (const row of rows) {
+    const network = row.network ?? "eip155:42431";
+    const currencyAddress = row.currencyAddress.toLowerCase();
+    const key = `${network}|${currencyAddress}|${row.paymentProtocol ?? ""}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.grossAmountBaseUnits += row.grossAmountBaseUnits;
+      existing.platformFeeBaseUnits += row.platformFeeBaseUnits;
+      existing.netAmountBaseUnits += row.netAmountBaseUnits;
+      existing.entryCount += 1;
+    } else {
+      groups.set(key, {
+        network,
+        currencyAddress,
+        ...(row.paymentProtocol ? { paymentProtocol: row.paymentProtocol } : {}),
+        grossAmountBaseUnits: row.grossAmountBaseUnits,
+        platformFeeBaseUnits: row.platformFeeBaseUnits,
+        netAmountBaseUnits: row.netAmountBaseUnits,
+        entryCount: 1,
+      });
+    }
+  }
+
+  return Array.from(groups.values());
+};
 
 export const updateWallet = mutation({
   args: {
@@ -20,15 +87,14 @@ export const updateWallet = mutation({
   }),
   handler: async (ctx, args) => {
     const user = await requireAuthedUser(ctx);
-    const normalizedWalletAddress = await savePayoutWalletPreference(
+    const walletAddress = await savePayoutWalletPreference(
       ctx,
       user._id,
       args.walletAddress,
     );
-
     return {
       userId: user._id,
-      walletAddress: normalizedWalletAddress,
+      walletAddress,
     };
   },
 });
@@ -44,7 +110,7 @@ export const getDashboard = query({
     requests: v.array(
       v.object({
         kind: v.literal("request"),
-        itemId: v.string(),
+        itemId: v.id("rfs"),
         detailHref: v.string(),
         title: v.string(),
         status: rfsStatusValidator,
@@ -57,60 +123,66 @@ export const getDashboard = query({
     ),
     contributions: v.array(
       v.object({
-        id: v.string(),
-        rfsId: v.string(),
+        id: v.id("contributions"),
+        rfsId: v.id("rfs"),
         rfsTitle: v.string(),
         amountBaseUnits: v.int64(),
       }),
     ),
     purchases: v.array(
       v.object({
-        id: v.string(),
-        skillId: v.string(),
+        id: v.id("purchases"),
+        skillId: v.id("skills"),
         skillTitle: v.string(),
         amountBaseUnits: v.int64(),
       }),
     ),
     unsettledTestnetEarningsBaseUnits: v.int64(),
+    unsettledEarningsByAsset: v.array(
+      v.object({
+        network: v.string(),
+        currencyAddress: v.string(),
+        paymentProtocol: v.optional(paymentProtocolValidator),
+        grossAmountBaseUnits: v.int64(),
+        platformFeeBaseUnits: v.int64(),
+        netAmountBaseUnits: v.int64(),
+        entryCount: v.number(),
+      }),
+    ),
   }),
   handler: async (ctx) => {
     const user = await requireAuthedUser(ctx);
-
-    const [
-      requests,
-      contributions,
-      purchases,
-      payoutWallet,
-      earningRows,
-    ] = await Promise.all([
-      ctx.db
-        .query("rfs")
-        .withIndex("by_author", (q) => q.eq("authorUserId", user._id))
-        .order("desc")
-        .take(50),
-      ctx.db
-        .query("contributions")
-        .withIndex("by_backer", (q) => q.eq("backerUserId", user._id))
-        .order("desc")
-        .take(50),
-      ctx.db
-        .query("purchases")
-        .withIndex("by_buyer", (q) => q.eq("buyerUserId", user._id))
-        .order("desc")
-        .take(50),
-      ctx.db
-        .query("payoutWallets")
-        .withIndex("by_user", (q) => q.eq("userId", user._id))
-        .unique(),
-      ctx.db
-        .query("earningEntries")
-        .withIndex("by_researcher_currency", (q) =>
-          q.eq("researcherUserId", user._id),
-        )
-        .take(100),
-    ]);
+    const [requests, contributions, purchases, payoutWallet, earningRows] =
+      await Promise.all([
+        ctx.db
+          .query("rfs")
+          .withIndex("by_author", (q) => q.eq("authorUserId", user._id))
+          .order("desc")
+          .take(50),
+        ctx.db
+          .query("contributions")
+          .withIndex("by_backer", (q) => q.eq("backerUserId", user._id))
+          .order("desc")
+          .take(50),
+        ctx.db
+          .query("purchases")
+          .withIndex("by_buyer", (q) => q.eq("buyerUserId", user._id))
+          .order("desc")
+          .take(50),
+        ctx.db
+          .query("payoutWallets")
+          .withIndex("by_user", (q) => q.eq("userId", user._id))
+          .unique(),
+        ctx.db
+          .query("earningEntries")
+          .withIndex("by_researcher_currency", (q) =>
+            q.eq("researcherUserId", user._id),
+          )
+          .collect(),
+      ]);
     const unsettledTestnetEarningsBaseUnits =
       sumUnsettledTestnetEarningsBaseUnits(earningRows);
+    const unsettledEarningsByAsset = aggregateEarningsByAsset(earningRows);
 
     const contributionRows = await Promise.all(
       contributions.map(async (contribution) => {
@@ -158,6 +230,7 @@ export const getDashboard = query({
       contributions: contributionRows,
       purchases: purchaseRows,
       unsettledTestnetEarningsBaseUnits,
+      unsettledEarningsByAsset,
     };
   },
 });

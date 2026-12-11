@@ -4,9 +4,13 @@ import type { Doc } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
 import { authComponent } from "./auth";
 import {
+  canCancelRfs,
   canClaimRfs,
+  canFinalizeReview,
   canFundRfs,
+  canReviewRfs,
   canSubmitRfs,
+  canUnclaimRfs,
 } from "./lib/rfsDomain";
 import { skillMetadataValidator, toSkillMetadata } from "./lib/skillMetadata";
 import { rfsDocValidator } from "./lib/validators";
@@ -19,12 +23,29 @@ const availableActionValidator = v.union(
     currencyAddress: v.string(),
   }),
   v.object({
+    kind: v.literal("cancel"),
+    rfsId: v.id("rfs"),
+  }),
+  v.object({
     kind: v.literal("claim"),
     rfsId: v.id("rfs"),
     requiresSignIn: v.boolean(),
   }),
   v.object({
+    kind: v.literal("unclaim"),
+    rfsId: v.id("rfs"),
+  }),
+  v.object({
     kind: v.literal("submit"),
+    rfsId: v.id("rfs"),
+  }),
+  v.object({
+    kind: v.literal("review"),
+    rfsId: v.id("rfs"),
+    reviewEndsAt: v.optional(v.number()),
+  }),
+  v.object({
+    kind: v.literal("finalize"),
     rfsId: v.id("rfs"),
   }),
   v.object({
@@ -48,11 +69,14 @@ const hasSkillAccess = async (
   skill: Doc<"skills"> | undefined,
   viewerUserId: string | undefined,
 ) => {
-  if (!skill || !viewerUserId) {
+  if (!skill || !viewerUserId || skill.status === "rejected") {
     return false;
   }
   if (skill.authorUserId === viewerUserId) {
     return true;
+  }
+  if (skill.status !== "published") {
+    return false;
   }
   const grant = await ctx.db
     .query("accessGrants")
@@ -69,7 +93,12 @@ const buildDetail = async (
   skill: Doc<"skills"> | undefined,
 ) => {
   const viewer = await authComponent.safeGetAuthUser(ctx);
-  const hasAccess = await hasSkillAccess(ctx, skill, viewer?._id);
+  const viewerUserId = viewer?._id;
+  const now = Date.now();
+  const visibleSkill =
+    skill && skill.status !== "rejected" ? skill : undefined;
+  const hasAccess = await hasSkillAccess(ctx, visibleSkill, viewerUserId);
+
   const availableActions: Array<
     | {
         kind: "fund";
@@ -77,8 +106,12 @@ const buildDetail = async (
         minimumContributionBaseUnits: bigint;
         currencyAddress: string;
       }
+    | { kind: "cancel"; rfsId: Doc<"rfs">["_id"] }
     | { kind: "claim"; rfsId: Doc<"rfs">["_id"]; requiresSignIn: boolean }
+    | { kind: "unclaim"; rfsId: Doc<"rfs">["_id"] }
     | { kind: "submit"; rfsId: Doc<"rfs">["_id"] }
+    | { kind: "review"; rfsId: Doc<"rfs">["_id"]; reviewEndsAt?: number }
+    | { kind: "finalize"; rfsId: Doc<"rfs">["_id"] }
     | {
         kind: "purchase";
         skillId: Doc<"skills">["_id"];
@@ -96,30 +129,49 @@ const buildDetail = async (
       currencyAddress: rfs.fundingTokenAddress,
     });
   }
-  if (canClaimRfs(rfs)) {
+  if (canCancelRfs(rfs, viewerUserId)) {
+    availableActions.push({ kind: "cancel", rfsId: rfs._id });
+  }
+  if (canClaimRfs(rfs, now)) {
     availableActions.push({
       kind: "claim",
       rfsId: rfs._id,
       requiresSignIn: !viewer,
     });
   }
-  if (canSubmitRfs(rfs, viewer?._id)) {
+  if (canUnclaimRfs(rfs, viewerUserId, now)) {
+    availableActions.push({ kind: "unclaim", rfsId: rfs._id });
+  }
+  if (canSubmitRfs(rfs, viewerUserId, now)) {
     availableActions.push({ kind: "submit", rfsId: rfs._id });
   }
-  if (skill && hasAccess) {
-    availableActions.push({ kind: "read", skillId: skill._id });
-  } else if (skill) {
+  if (canReviewRfs(rfs, viewerUserId)) {
     availableActions.push({
-      kind: "purchase",
-      skillId: skill._id,
-      purchasePriceBaseUnits: skill.purchasePriceBaseUnits,
-      currencyAddress: rfs.fundingTokenAddress,
+      kind: "review",
+      rfsId: rfs._id,
+      ...(rfs.reviewEndsAt !== undefined ? { reviewEndsAt: rfs.reviewEndsAt } : {}),
     });
+  }
+  if (canFinalizeReview(rfs, now)) {
+    availableActions.push({ kind: "finalize", rfsId: rfs._id });
+  }
+
+  if (visibleSkill && visibleSkill.status === "published") {
+    if (hasAccess) {
+      availableActions.push({ kind: "read", skillId: visibleSkill._id });
+    } else {
+      availableActions.push({
+        kind: "purchase",
+        skillId: visibleSkill._id,
+        purchasePriceBaseUnits: visibleSkill.purchasePriceBaseUnits,
+        currencyAddress: rfs.fundingTokenAddress,
+      });
+    }
   }
 
   return {
     rfs,
-    skill: skill ? toSkillMetadata(skill) : undefined,
+    skill: visibleSkill ? toSkillMetadata(visibleSkill) : undefined,
     hasAccess,
     availableActions,
   };
@@ -154,7 +206,8 @@ export const getByRfs = query({
     const skill = await ctx.db
       .query("skills")
       .withIndex("by_rfs", (query) => query.eq("rfsId", rfs._id))
-      .unique();
+      .order("desc")
+      .first();
     return buildDetail(ctx, rfs, skill ?? undefined);
   },
 });

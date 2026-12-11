@@ -1,12 +1,16 @@
 import { ConvexError } from "convex/values";
 
 import type { MutationCtx } from "./_generated/server";
+import type { PaymentProtocol } from "../shared/domain/status";
 import {
   assertPaymentEventCompatible,
   paymentIdempotencyConflict,
   type PaymentPrincipal,
 } from "./lib/paymentBoundary";
-import { fundingStateAfterContribution } from "./lib/rfsDomain";
+import {
+  canAcceptPostThresholdFunding,
+  fundingStateAfterContribution,
+} from "./lib/rfsDomain";
 
 export type ContributionPaymentArgs = {
   rfsId: string;
@@ -14,6 +18,8 @@ export type ContributionPaymentArgs = {
   currencyAddress: string;
   challengeId: string;
   receiptReference: string;
+  network?: string;
+  paymentProtocol?: PaymentProtocol;
 };
 
 const principalMatches = (
@@ -32,27 +38,18 @@ export const applyContributionPayment = async (
   principal: PaymentPrincipal,
 ) => {
   const currencyAddress = args.currencyAddress.trim().toLowerCase();
+  const network = args.network?.trim().toLowerCase() || undefined;
   const rfsId = ctx.db.normalizeId("rfs", args.rfsId);
   if (!rfsId) {
     throw new ConvexError({ code: "NOT_FOUND", message: "RFS not found." });
   }
 
-  const expectedPaymentEvent = {
-    type: "fund" as const,
-    resourceId: rfsId,
-    challengeId: args.challengeId,
-    receiptReference: args.receiptReference,
-    amountBaseUnits: args.amountBaseUnits,
-    currencyAddress,
-    status: "accepted",
-  };
   const existingPaymentEvent = await ctx.db
     .query("paymentEvents")
     .withIndex("by_challengeId", (query) =>
       query.eq("challengeId", args.challengeId),
     )
     .unique();
-  assertPaymentEventCompatible(existingPaymentEvent, expectedPaymentEvent);
 
   const existingChallenge = await ctx.db
     .query("contributions")
@@ -75,12 +72,66 @@ export const applyContributionPayment = async (
     if (!existingRfs) {
       throw new ConvexError({ code: "NOT_FOUND", message: "RFS not found." });
     }
+    const eventStatus = existingPaymentEvent?.status ?? "accepted";
+    assertPaymentEventCompatible(existingPaymentEvent, {
+      type: "fund",
+      resourceId: rfsId,
+      challengeId: args.challengeId,
+      receiptReference: args.receiptReference,
+      amountBaseUnits: args.amountBaseUnits,
+      currencyAddress,
+      ...(network ? { network } : {}),
+      ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
+      status: eventStatus,
+    });
     if (!existingPaymentEvent) {
-      await ctx.db.insert("paymentEvents", expectedPaymentEvent);
+      await ctx.db.insert("paymentEvents", {
+        type: "fund",
+        resourceId: rfsId,
+        challengeId: args.challengeId,
+        receiptReference: args.receiptReference,
+        amountBaseUnits: args.amountBaseUnits,
+        currencyAddress,
+        ...(network ? { network } : {}),
+        ...(args.paymentProtocol
+          ? { paymentProtocol: args.paymentProtocol }
+          : {}),
+        status: eventStatus,
+      });
     }
     return {
+      outcome:
+        eventStatus === "accepted_post_threshold"
+          ? ("accepted_post_threshold" as const)
+          : ("accepted" as const),
       contributionId: existingChallenge._id,
       rfsNextState: existingRfs.status,
+    };
+  }
+
+  const existingRefund = await ctx.db
+    .query("refundObligations")
+    .withIndex("by_challengeId", (query) =>
+      query.eq("challengeId", args.challengeId),
+    )
+    .unique();
+  if (existingRefund) {
+    assertPaymentEventCompatible(existingPaymentEvent, {
+      type: "fund",
+      resourceId: rfsId,
+      challengeId: args.challengeId,
+      receiptReference: args.receiptReference,
+      amountBaseUnits: args.amountBaseUnits,
+      currencyAddress,
+      ...(network ? { network } : {}),
+      ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
+      status: "refund_due",
+    });
+    const existingRfs = await ctx.db.get(rfsId);
+    return {
+      outcome: "refund_due" as const,
+      refundObligationId: existingRefund._id,
+      rfsNextState: existingRfs?.status ?? ("cancelled" as const),
     };
   }
 
@@ -92,24 +143,56 @@ export const applyContributionPayment = async (
   if (!rfs) {
     throw new ConvexError({ code: "NOT_FOUND", message: "RFS not found." });
   }
-  if (rfs.status !== "open") {
-    throw new ConvexError({
-      code: "INVALID_STATE",
-      message: "RFS can only be funded while open.",
+
+  // If a verified on-chain payment arrived after funding closed for submission/publication/cancellation,
+  // never lose the settled funds: persist a durable refund obligation for reconciliation.
+  if (!canAcceptPostThresholdFunding(rfs.status)) {
+    const paymentEventId = await ctx.db.insert("paymentEvents", {
+      type: "fund",
+      resourceId: rfsId,
+      challengeId: args.challengeId,
+      receiptReference: args.receiptReference,
+      amountBaseUnits: args.amountBaseUnits,
+      currencyAddress,
+      ...(network ? { network } : {}),
+      ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
+      status: "refund_due",
     });
-  }
-  if (currencyAddress !== rfs.fundingTokenAddress) {
-    throw new ConvexError({
-      code: "INVALID_CURRENCY",
-      message: "Contribution currency does not match RFS funding token.",
+    const refundObligationId = await ctx.db.insert("refundObligations", {
+      paymentEventId,
+      rfsId: rfs._id,
+      challengeId: args.challengeId,
+      receiptReference: args.receiptReference,
+      amountBaseUnits: args.amountBaseUnits,
+      currencyAddress,
+      ...(network ? { network } : {}),
+      ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
+      reason: `Payment settled while RFS was in state "${rfs.status}".`,
+      status: "pending",
+      createdAt: Date.now(),
     });
+    return {
+      outcome: "refund_due" as const,
+      refundObligationId,
+      rfsNextState: rfs.status,
+    };
   }
+
   if (args.amountBaseUnits < rfs.minimumContributionBaseUnits) {
     throw new ConvexError({
       code: "INVALID_AMOUNT",
       message: "Contribution amount is below the minimum contribution.",
     });
   }
+  if (!args.paymentProtocol && currencyAddress !== rfs.fundingTokenAddress) {
+    throw new ConvexError({
+      code: "INVALID_CURRENCY",
+      message: "Contribution currency does not match RFS funding token.",
+    });
+  }
+
+  const wasAlreadyFunded = rfs.status === "funded";
+  const eventStatus = wasAlreadyFunded ? "accepted_post_threshold" : "accepted";
 
   const contributionId = await ctx.db.insert("contributions", {
     rfsId: rfs._id,
@@ -118,24 +201,52 @@ export const applyContributionPayment = async (
       : { anonymousPaymentReference: principal.paymentReference }),
     amountBaseUnits: args.amountBaseUnits,
     currencyAddress,
+    ...(network ? { network } : {}),
+    ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
     challengeId: args.challengeId,
     receiptReference: args.receiptReference,
     status: "accepted",
   });
 
   const currentAmountBaseUnits = rfs.currentAmountBaseUnits + args.amountBaseUnits;
-  const rfsNextState = fundingStateAfterContribution(
-    rfs.currentAmountBaseUnits,
-    args.amountBaseUnits,
-    rfs.fundingThresholdBaseUnits,
-  );
-  const thresholdCrossed = rfsNextState === "funded";
+  const rfsNextState = wasAlreadyFunded
+    ? ("funded" as const)
+    : fundingStateAfterContribution(
+        rfs.currentAmountBaseUnits,
+        args.amountBaseUnits,
+        rfs.fundingThresholdBaseUnits,
+      );
+  const thresholdCrossed = !wasAlreadyFunded && rfsNextState === "funded";
+  const currentBackerCount =
+    rfs.backerCount ??
+    (
+      await ctx.db
+        .query("contributions")
+        .withIndex("by_rfs", (q) => q.eq("rfsId", rfs._id))
+        .collect()
+    ).length - 1;
 
   await ctx.db.patch(rfs._id, {
     currentAmountBaseUnits,
+    backerCount: currentBackerCount + 1,
     ...(thresholdCrossed ? { status: "funded" as const } : {}),
   });
-  await ctx.db.insert("paymentEvents", expectedPaymentEvent);
 
-  return { contributionId, rfsNextState };
+  await ctx.db.insert("paymentEvents", {
+    type: "fund",
+    resourceId: rfsId,
+    challengeId: args.challengeId,
+    receiptReference: args.receiptReference,
+    amountBaseUnits: args.amountBaseUnits,
+    currencyAddress,
+    ...(network ? { network } : {}),
+    ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
+    status: eventStatus,
+  });
+
+  return {
+    outcome: eventStatus as "accepted" | "accepted_post_threshold",
+    contributionId,
+    rfsNextState,
+  };
 };

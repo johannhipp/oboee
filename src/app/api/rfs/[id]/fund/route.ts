@@ -42,23 +42,21 @@ export async function POST(
     const { id } = await context.params;
     const token = await getToken();
     const convexOptions = token ? { token } : {};
-    const viewer = token
-      ? await fetchQuery(api.users.getViewer, {}, convexOptions)
-      : null;
-    const rfsDetail = await fetchQuery(
-      api.rfs.getPublic,
+    const { viewerUserId, rfs } = await fetchQuery(
+      api.rfs.getFundingContext,
       { rfsId: id },
       convexOptions,
     );
+
     if (
       !canAttemptFundingPayment(
-        rfsDetail.rfs.status,
+        rfs.status,
         request.headers.get("Authorization"),
       )
     ) {
       return problem("INVALID_STATE", "RFS can only be funded while open.", 409);
     }
-    if (body.amountBaseUnits < rfsDetail.rfs.minimumContributionBaseUnits) {
+    if (body.amountBaseUnits < rfs.minimumContributionBaseUnits) {
       return problem(
         "INVALID_AMOUNT",
         "Contribution amount is below the minimum contribution.",
@@ -69,7 +67,7 @@ export async function POST(
     const paidHandler = getMppx().charge({
       amount: body.amount,
       description: `Fund RFS ${id}`,
-      ...(viewer ? { externalId: viewer.userId } : {}),
+      ...(viewerUserId ? { externalId: viewerUserId } : {}),
     })(async (paidRequest: Request) => {
       const payment = readVerifiedPayment(paidRequest);
       const envelope = await createSignedPaymentServerCommand({
@@ -79,6 +77,7 @@ export async function POST(
         currencyAddress: payment.currencyAddress,
         challengeId: payment.challengeId,
         receiptReference: payment.receiptReference,
+        paymentProtocol: "mpp",
         ...(payment.principalUserId
           ? { principalUserId: payment.principalUserId }
           : {}),
@@ -92,11 +91,26 @@ export async function POST(
         throw new Error("Payment ingress returned the wrong operation.");
       }
 
-      return okWrite("contribution", result.contributionId, result.rfsNextState);
+      if (result.outcome === "refund_due" || !result.contributionId) {
+        return problem(
+          "REFUND_DUE",
+          "Payment settled after funding closed; a refund obligation was recorded.",
+          409,
+          undefined,
+          {
+            refundObligationId: result.refundObligationId ?? null,
+            rfsNextState: result.rfsNextState,
+          },
+        );
+      }
+
+      return okWrite("contribution", result.contributionId, result.rfsNextState, {
+        outcome: result.outcome,
+      });
     });
 
     const paymentResponse = await paidHandler(request);
-    return preventClosedFundingChallenge(rfsDetail.rfs.status, paymentResponse);
+    return preventClosedFundingChallenge(rfs.status, paymentResponse);
   } catch (error) {
     return responseFromError(error);
   }

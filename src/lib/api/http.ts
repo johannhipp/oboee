@@ -7,7 +7,8 @@ export type ResourceType =
   | "rfs"
   | "skill"
   | "contribution"
-  | "purchase";
+  | "purchase"
+  | "refund";
 
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue =
@@ -24,6 +25,7 @@ const STATUS_BY_CODE = {
   ALREADY_CLAIMED: 409,
   IDEMPOTENCY_CONFLICT: 409,
   INVALID_STATE: 409,
+  REFUND_DUE: 409,
   PAYMENT_UNAVAILABLE: 503,
   CONFIGURATION_ERROR: 503,
 } as const;
@@ -42,7 +44,12 @@ export class HttpProblem extends Error {
 export const ok = <TPayload extends JsonObject>(
   payload: TPayload,
   status = 200,
-) => Response.json({ status: "ok", ...payload }, { status });
+  headers?: HeadersInit,
+) =>
+  Response.json(
+    { status: "ok", ...payload },
+    headers ? { status, headers } : { status },
+  );
 
 export const okWrite = <TExtras extends JsonObject = Record<string, never>>(
   resourceType: ResourceType,
@@ -50,6 +57,7 @@ export const okWrite = <TExtras extends JsonObject = Record<string, never>>(
   nextState: string,
   extras?: TExtras,
   status = 200,
+  headers?: HeadersInit,
 ) =>
   ok(
     {
@@ -63,6 +71,7 @@ export const okWrite = <TExtras extends JsonObject = Record<string, never>>(
       nextState: string;
     } & TExtras,
     status,
+    headers,
   );
 
 export const problem = (
@@ -70,6 +79,7 @@ export const problem = (
   message: string,
   status = 400,
   correlationId?: string,
+  extras?: JsonObject,
 ) =>
   Response.json(
     {
@@ -77,6 +87,7 @@ export const problem = (
       code,
       message,
       ...(correlationId ? { correlationId } : {}),
+      ...(extras ?? {}),
     },
     { status },
   );

@@ -5,7 +5,7 @@ import { authComponent } from "./auth";
 import { applyContributionPayment } from "./contributions";
 import { resolveVerifiedPaymentPrincipal } from "./lib/paymentBoundary";
 import { verifyPaymentServerCommand } from "./lib/serverCommand";
-import { rfsStatusValidator } from "./lib/validators";
+import { paymentProtocolValidator, rfsStatusValidator } from "./lib/validators";
 import { applyPurchasePayment } from "./purchases";
 
 const paymentCommandValidator = v.object({
@@ -16,6 +16,8 @@ const paymentCommandValidator = v.object({
   challengeId: v.string(),
   receiptReference: v.string(),
   principalUserId: v.optional(v.string()),
+  paymentProtocol: v.optional(paymentProtocolValidator),
+  network: v.optional(v.string()),
   issuedAt: v.number(),
   expiresAt: v.number(),
   nonce: v.string(),
@@ -29,7 +31,13 @@ export const record = mutation({
   returns: v.union(
     v.object({
       operation: v.literal("fund"),
-      contributionId: v.id("contributions"),
+      outcome: v.union(
+        v.literal("accepted"),
+        v.literal("accepted_post_threshold"),
+        v.literal("refund_due"),
+      ),
+      contributionId: v.optional(v.id("contributions")),
+      refundObligationId: v.optional(v.id("refundObligations")),
       rfsNextState: rfsStatusValidator,
     }),
     v.object({
@@ -60,6 +68,10 @@ export const record = mutation({
             currencyAddress: command.currencyAddress,
             challengeId: command.challengeId,
             receiptReference: command.receiptReference,
+            ...(command.network ? { network: command.network } : {}),
+            ...(command.paymentProtocol
+              ? { paymentProtocol: command.paymentProtocol }
+              : {}),
           },
           principal,
         );
@@ -74,6 +86,10 @@ export const record = mutation({
             currencyAddress: command.currencyAddress,
             challengeId: command.challengeId,
             receiptReference: command.receiptReference,
+            ...(command.network ? { network: command.network } : {}),
+            ...(command.paymentProtocol
+              ? { paymentProtocol: command.paymentProtocol }
+              : {}),
           },
           principal,
         );

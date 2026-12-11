@@ -31,6 +31,12 @@ export async function POST(request: Request) {
       fundingThresholdBaseUnits: body.fundingThresholdBaseUnits,
       minimumContributionBaseUnits: body.minimumContributionBaseUnits,
       fundingTokenAddress: getMppFundingTokenAddress(),
+      ...(body.claimLeaseMs !== undefined
+        ? { claimLeaseMs: body.claimLeaseMs }
+        : {}),
+      ...(body.reviewWindowMs !== undefined
+        ? { reviewWindowMs: body.reviewWindowMs }
+        : {}),
     });
 
     return okWrite("rfs", result.rfsId, result.nextState, undefined, 201);
