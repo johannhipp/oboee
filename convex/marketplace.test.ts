@@ -102,6 +102,14 @@ describe("marketplace read model", () => {
       });
       await ctx.db.insert("rfs", {
         ...base,
+        title: "Already funded request",
+        fundingThresholdBaseUnits: BigInt(1_000),
+        currentAmountBaseUnits: BigInt(1_200),
+        backerCount: 2,
+        status: "funded",
+      });
+      await ctx.db.insert("rfs", {
+        ...base,
         title: "Large bounty HTTP2 NGINX",
         fundingThresholdBaseUnits: BigInt(9_000),
         currentAmountBaseUnits: BigInt(1_000),
@@ -121,7 +129,11 @@ describe("marketplace read model", () => {
     const nearlyFunded = await t.query(anyApi.marketplace.list, {
       sort: "nearly_funded",
     });
-    expect(nearlyFunded.items[0].title).toBe("Small bounty nearly funded");
+    expect(nearlyFunded.items.map((item: { title: string }) => item.title)).toEqual([
+      "Small bounty nearly funded",
+      "Large bounty HTTP2 NGINX",
+      "Already funded request",
+    ]);
 
     const popular = await t.query(anyApi.marketplace.list, { sort: "popular" });
     expect(popular.items[0].title).toBe("Small bounty nearly funded");
