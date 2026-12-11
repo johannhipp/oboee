@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { listOperations } from "mppx/discovery";
 import { describe, expect, it } from "vitest";
 
 import { API_ROUTE_CONTRACT } from "./contract";
@@ -26,6 +27,28 @@ describe("contract-driven documentation", () => {
       "mpp",
       "x402",
     ]);
+    expect(fundPath.post["x-payment-info"]).toEqual({
+      offers: [
+        {
+          amount: null,
+          currency: "0x20c0000000000000000000000000000000000000",
+          description:
+            "Dynamic contribution amount supplied in the request body.",
+          intent: "charge",
+          method: "tempo",
+        },
+      ],
+    });
+    const paidOperations = listOperations(spec).filter(
+      (operation) => operation.offers.length > 0,
+    );
+    expect(paidOperations.map(({ path }) => path)).toEqual([
+      "/api/rfs/{id}/fund",
+      "/api/skills/{id}/content",
+    ]);
+    expect(paidOperations.every(({ offers }) => offers[0].amount === null)).toBe(
+      true,
+    );
     expect(spec.paths["/api/rfs/{id}/review"]).toBeDefined();
     expect(spec.paths["/api/skills/{id}/content"]).toBeDefined();
   });

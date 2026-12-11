@@ -1,3 +1,4 @@
+import { Challenge } from "mppx";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { detectIncomingPaymentProtocol, handlePaidRequest } from "./gateway";
@@ -66,6 +67,18 @@ describe("Unified MPP + x402 payment gateway", () => {
     expect(response.status).toBe(402);
     expect(response.headers.get("WWW-Authenticate")).toContain("Payment ");
     expect(response.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
+
+    const mppChallenge = Challenge.fromResponse(response);
+    expect(mppChallenge.realm).toBe("oboe.sh");
+    expect(mppChallenge.opaque).toBeTruthy();
+    expect(
+      JSON.parse(Buffer.from(mppChallenge.opaque!, "base64url").toString()),
+    ).toMatchObject({ _mppx_scope: "POST /api/rfs/123/fund" });
+    expect(
+      Challenge.verify(mppChallenge, {
+        secretKey: "0123456789abcdef0123456789abcdef",
+      }),
+    ).toBe(true);
 
     const bindingToken = response.headers.get(X402_BINDING_HEADER);
     expect(bindingToken).toBeTruthy();
