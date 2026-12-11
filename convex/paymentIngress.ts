@@ -4,7 +4,10 @@ import { mutation } from "./_generated/server";
 import { authComponent } from "./auth";
 import { applyContributionPayment } from "./contributions";
 import { resolveVerifiedPaymentPrincipal } from "./lib/paymentBoundary";
-import { verifyPaymentServerCommand } from "./lib/serverCommand";
+import {
+  claimPaymentServerCommandNonce,
+  verifyPaymentServerCommand,
+} from "./lib/serverCommand";
 import { paymentProtocolValidator, rfsStatusValidator } from "./lib/validators";
 import { applyPurchasePayment } from "./purchases";
 
@@ -49,6 +52,7 @@ export const record = mutation({
   ),
   handler: async (ctx, { command, signature }) => {
     await verifyPaymentServerCommand(command, signature);
+    await claimPaymentServerCommandNonce(ctx, command);
 
     const authenticatedUser = await authComponent.safeGetAuthUser(ctx);
     const principal = resolveVerifiedPaymentPrincipal(

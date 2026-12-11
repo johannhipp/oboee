@@ -1,5 +1,7 @@
 import { ConvexError } from "convex/values";
 
+import type { MutationCtx } from "../_generated/server";
+
 import {
   BASE_MAINNET_CAIP2,
   BASE_SEPOLIA_CAIP2,
@@ -121,4 +123,34 @@ export const verifyPaymentServerCommand = async (
   if (!verified) {
     commandError("Payment command signature is invalid.");
   }
+};
+
+export const claimPaymentServerCommandNonce = async (
+  ctx: MutationCtx,
+  command: PaymentServerCommand,
+  now = Date.now(),
+) => {
+  const expired = await ctx.db
+    .query("paymentCommandNonces")
+    .withIndex("by_expiresAt", (query) => query.lte("expiresAt", now))
+    .take(100);
+  await Promise.all(expired.map(({ _id }) => ctx.db.delete(_id)));
+
+  const existing = await ctx.db
+    .query("paymentCommandNonces")
+    .withIndex("by_nonce", (query) => query.eq("nonce", command.nonce))
+    .unique();
+  if (existing && existing.expiresAt > now) {
+    throw new ConvexError({
+      code: "COMMAND_REPLAY",
+      message: "Payment command nonce has already been consumed.",
+    });
+  }
+  if (existing) {
+    await ctx.db.delete(existing._id);
+  }
+  await ctx.db.insert("paymentCommandNonces", {
+    nonce: command.nonce,
+    expiresAt: command.expiresAt,
+  });
 };
