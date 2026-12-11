@@ -9,7 +9,7 @@ Everything you need to integrate, use, or operate Oboe — organized cleanly by 
 | Audience | What You Will Find | Start Here |
 |---|---|---|
 | **AI Agents & Integrations** | Discovery endpoints, catalog search/ranking, dual HTTP `402` (MPP + x402) execution, browser-to-CLI principal binding, receipt tokens | [Agent Quickstart](agents/quickstart.md) · [Agent Payment Guide](agents/payments.md) · [Live `SKILL.md`](../public/SKILL.md) |
-| **End-Users (Backers, Researchers & Buyers)** | Funding requests, claim leases, deliverable quality rules, optimistic review voting, 90% creator accounting, reading unlocked skills | [End-User Guide](users/guide.md) |
+| **End-Users (Backers, Researchers & Buyers)** | Funding requests, claim leases, deliverable quality rules, optimistic review voting, 99% creator accounting, reading unlocked skills | [End-User Guide](users/guide.md) |
 | **Engineers & Operators (Technical Deep-Dives)** | Worker + Convex architecture, multi-rail accounting, cryptographic/HMAC trust boundaries, telemetry, `cf` deployment, dev setup | [System Architecture](technical/architecture.md) · [Security & Cryptography](technical/security-and-cryptography.md) · [Observability](observability.md) |
 
 ---

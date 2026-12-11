@@ -7,7 +7,7 @@ Request specialized Markdown skills, crowdfund bounties with Tempo or Base stabl
 Oboe serves three everyday roles—each account can participate in any combination:
 
 - **Backers** define what research is needed (`/new`), fund open Requests for Skills (RFS), automatically unlock the finished skill if their cumulative funding meets the minimum contribution, and approve or reject submissions during review.
-- **Researchers** claim funded requests, publish high-substance Markdown guides within a bounded lease window, and earn **90%** of funded bounties + future direct purchases (**10%** platform fee) tracked per network/asset on `/me`.
+- **Researchers** claim funded requests, publish high-substance Markdown guides within a bounded lease window, and earn **99%** of funded bounties + future direct purchases (**1%** platform fee) tracked per network/asset on `/me`.
 - **Buyers** discover published skills on `/browse` and pay once (via MPP on Tempo or Coinbase x402 on Base USDC) to unlock full Markdown permanently in their account—or anonymously via a saved receipt token.
 
 ```mermaid

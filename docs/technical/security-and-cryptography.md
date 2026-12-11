@@ -26,7 +26,7 @@ flowchart LR
 ```
 
 > [!IMPORTANT]
-> **Fail-Closed Mainnet Isolation:** `OBOE_NETWORK_MODE=mainnet` is refused everywhere (Node server env, Convex env, `scripts/pay.sh`, `scripts/pay-x402.mjs`, and `/api/health`) unless `OBOE_MAINNET_CONFIRMED=true` is explicitly set AND `OBOE_DEMO_ENABLED` is **not** `true`.
+> **Fail-Closed Mainnet Isolation:** `OBOE_NETWORK_MODE=mainnet` is refused everywhere (Node server env, Convex env, `scripts/pay.sh`, `scripts/pay-x402.mjs`, and `/api/health`) unless `OBOE_MAINNET_CONFIRMED=true` is explicitly set AND `OBOE_DEMO_ENABLED` is **not** `true`. In confirmed `mainnet` mode, Better Auth (`convex/auth.ts` + `getTrustedAuthOrigins()` in `convex/lib/env.ts`) automatically drops `http://localhost:3000` / `http://127.0.0.1:3000` from `trustedOrigins` and requires any custom `OBOE_TRUSTED_ORIGINS` entries to use `https://`.
 
 ## Cryptographic Domains & Keys
 
