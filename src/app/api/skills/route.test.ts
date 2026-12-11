@@ -62,7 +62,7 @@ describe("GET /api/skills", () => {
 
     const response = await GET(
       new Request(
-        "https://oboe.sh/api/skills?status=open&sort=nearly_funded&q=tempo&authorId=user_1&tags=security,payments&cursor=c1&limit=10",
+        "https://oboe.sh/api/skills?status=open&kind=skill&sort=nearly_funded&q=tempo&authorId=user_1&tags=security,payments&cursor=c1&limit=10",
         { headers: { "X-Request-Id": "req-skills-1" } },
       ),
     );
@@ -71,6 +71,7 @@ describe("GET /api/skills", () => {
     expect(response.headers.get("X-Request-Id")).toBe("req-skills-1");
     expect(mocks.fetchQuery).toHaveBeenCalledWith(expect.anything(), {
       status: "open",
+      kind: "skill",
       sort: "nearly_funded",
       q: "tempo",
       authorId: "user_1",
@@ -99,6 +100,7 @@ describe("GET /api/skills", () => {
       ["limit=51", "INVALID_PAGINATION"],
       ["status=cancelled", "INVALID_STATUS"],
       ["sort=unknown", "INVALID_SORT"],
+      ["kind=unknown", "INVALID_KIND"],
     ] as const) {
       const response = await GET(
         new Request(`https://oboe.sh/api/skills?${query}`, {
