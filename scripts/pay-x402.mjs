@@ -208,7 +208,7 @@ const main = async () => {
   };
 
   console.error(
-    `Verified x402 (${networkMode} ${profile.caip2}) challenge: ${amount.toString()} USDC base units to ${payTo}`,
+    `Verified x402 (${networkMode} ${profile.caip2}) challenge: ${amount.toString()} base units (${asset}) to ${payTo}`,
   );
 
   if (dryRun) {
@@ -274,12 +274,31 @@ const main = async () => {
     );
   }
 
+  const paidBody = await paidResponse.text();
+  let applicationResult;
+  try {
+    applicationResult = JSON.parse(paidBody);
+  } catch {
+    throw new Error(
+      "Paid retry did not return a valid Oboe application result.",
+    );
+  }
+  if (
+    applicationResult?.status !== "ok" ||
+    typeof applicationResult.resourceId !== "string" ||
+    applicationResult.resourceId.length === 0
+  ) {
+    throw new Error(
+      "Paid retry did not return a valid Oboe application result.",
+    );
+  }
+
   const accessTokenHeader = paidResponse.headers.get("X-Oboe-Access-Token");
   if (accessTokenHeader) {
     console.error(`X-Oboe-Access-Token: ${accessTokenHeader}`);
   }
   console.error(`PAYMENT-RESPONSE: ${settlementHeader}`);
-  process.stdout.write(await paidResponse.text());
+  process.stdout.write(paidBody);
 };
 
 main().catch((error) => {
