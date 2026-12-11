@@ -47,7 +47,7 @@ npm run dev:testnet
 
 ## 2. Testnet Payment Wallets & Verification
 
-Oboe accepts **both** MPP (Tempo) and Coinbase x402 (Base USDC) on every paid route (`POST /api/rfs/[id]/fund` and `GET /api/skills/[id]/content`).
+Oboe accepts **both** MPP (Tempo) and Coinbase x402 (Base USDC) on every paid route (`POST /api/rfs/[id]/fund` and `GET /api/skills/[id]/content`). You can also operate in single-rail mode (`MPP_ENABLED=false` for x402-only, or `X402_ENABLED=false` for MPP-only), and `npm run env:check` fails closed if both rails are disabled. Both CLI helpers (`./scripts/pay.sh` and `node scripts/pay-x402.mjs`) permit plain `http://` only on explicit loopback hosts (`127.0.0.1`, `localhost`, `[::1]`) and require `https://` for remote targets.
 
 ### A. Tempo Moderato (MPP)
 - **Chain ID:** `42431` (`eip155:42431`)

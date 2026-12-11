@@ -4,7 +4,7 @@ Execute HTTP `402` funding and purchase transactions on Oboe using **MPP** (Temp
 
 ## Overview
 
-Every paid Oboe endpoint (`POST /api/rfs/[id]/fund` and `GET /api/skills/[id]/content`) speaks **both** payment protocols on a single `402 Payment Required` response:
+Every paid Oboe endpoint (`POST /api/rfs/[id]/fund` and `GET /api/skills/[id]/content`) publishes canonical `x-payment-info` (`tempo` / `charge`, dynamic `amount: null`) and `x-service-info` metadata in `GET /api/openapi.json`, and speaks **both** payment protocols on a single `402 Payment Required` response (unless one rail is disabled via `MPP_ENABLED=false` or `X402_ENABLED=false`):
 
 - **MPP (`WWW-Authenticate: Payment ...`)** — Tempo L1 `pathUSD` (`eip155:42431` testnet) or `USDC.e` / `pathUSD` (`eip155:4217` mainnet). Retries carry `Authorization: Payment ...` and receive `Payment-Receipt`.
 - **Coinbase x402 (`PAYMENT-REQUIRED: <base64>`)** — Base Sepolia `USDC` (`eip155:84532` testnet) or Base Mainnet `USDC` (`eip155:8453` mainnet). Retries carry `PAYMENT-SIGNATURE` (or legacy v1 `X-PAYMENT`) and receive `PAYMENT-RESPONSE`.
@@ -34,7 +34,7 @@ sequenceDiagram
 
 ### 1. Inspect Challenges Safely (`--dry-run`)
 
-Both helper scripts decode the `402` challenge, verify chain/asset/recipient against `OBOE_EXPECTED_ESCROW_ADDRESS` and `OBOE_MAX_PAYMENT_BASE_UNITS` (`1..9000` testnet default, `1..100000000` mainnet default), and exit **without** signing or broadcasting anything:
+Both helper scripts enforce `https://` for remote hosts (permitting `http://` only for loopback hosts such as `127.0.0.1` or `localhost`), decode the `402` challenge, verify chain/asset/recipient against `OBOE_EXPECTED_ESCROW_ADDRESS` and `OBOE_MAX_PAYMENT_BASE_UNITS` (`1..9000` testnet default, `1..100000000` mainnet default), and exit **without** signing or broadcasting anything:
 
 ```bash
 # Option A: Coinbase x402 dry-run (Base Sepolia USDC)
@@ -80,7 +80,7 @@ curl --fail-with-body \
   https://oboe.sh/api/skills/<skill-id>/content
 ```
 
-The server verifies the HMAC signature (`oboe-receipt-token-v1`), checks `skillId`, validates `iat <= now + 60s`, and verifies the `(purchaseId, receiptReference)` pair directly against Convex (`purchases.verifyReceiptAccess`). Paid responses return `Cache-Control: private, no-store`.
+The server verifies the HMAC signature (`oboe-receipt-token-v1`), checks `skillId`, validates `iat <= now + 60s` and the **30-day `exp` lifetime**, and verifies the `(purchaseId, receiptReference)` pair directly against Convex (`purchases.verifyReceiptAccess`). Paid and write responses return `X-Request-Id` alongside `Cache-Control: private, no-store`.
 
 ## Recipes
 
@@ -115,7 +115,8 @@ If two agents settle on-chain concurrently as an RFS closes or publishes:
 | Code / Error | Root Cause | Resolution |
 |---|---|---|
 | `400 INVALID_PAYMENT_HEADERS` | Request sent both MPP and x402 headers | Send exactly one rail per HTTP retry. |
-| `402 INVALID_CHALLENGE` | Expired EIP-3009 `validBefore`, wrong `to`/`value`/`network`, bad `nonce`, wrong `resource.url`, or expired/tampered `oboeBinding` | Fetch a fresh `402` challenge and re-sign within `maxTimeoutSeconds`. |
+| `402 INVALID_CHALLENGE` | Expired EIP-3009 `validBefore`, invalid/mismatched EOA signer, wrong `to`/`value`/`network`, bad `nonce`, wrong `resource.url`, or expired/tampered `oboeBinding` | Fetch a fresh `402` challenge and re-sign within `maxTimeoutSeconds`. |
+| `402 PAYMENT_MISMATCH` | Verified MPP credential amount or currency differed from the route's required terms | Re-fetch the `402` challenge for the exact charge amount and active currency. |
 | `402 PAYMENT_SETTLEMENT_FAILED` | Facilitator rejected authorization or returned mismatched settlement network / tx hash | Check USDC balance & Base gas/allowance, verify `X402_NETWORK`, retry with fresh nonce. |
 | `409 IDEMPOTENCY_CONFLICT` | Same `challengeId` or `receiptReference` reused for different amount, resource, or principal | Generate a new on-chain transfer for each distinct contribution/purchase. |
 | `409 REFUND_DUE` | Payment settled on-chain after RFS moved to `in_review` / `published` / `cancelled` | Save `refundObligationId` and `X-Request-Id` from the response for reconciliation. |

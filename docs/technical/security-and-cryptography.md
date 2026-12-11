@@ -61,14 +61,15 @@ Every accepted payment and `refundObligation` writes a normalized row into `paym
 - **`by_challengeId`:** Same `challengeId` with identical `(type, resourceId, amountBaseUnits, currencyAddress, receiptReference, network, paymentProtocol, principal)` succeeds idempotently (safe HTTP retry without double-crediting); any field mismatch throws `409 IDEMPOTENCY_CONFLICT`.
 - **`by_receiptReference`:** Normalized lowercase `receiptReference` (tx hash / signed-tx keccak256 digest) cannot be reused under a **different** `challengeId` on the same network (or without network), preventing cross-challenge replay of settled on-chain transfers.
 
-### 4. Server Command & Principal Integrity (`serverCommand.ts`, `paymentBoundary.ts`)
+### 4. Server Command, MPP Cross-Check & Principal Integrity (`serverCommand.ts`, `gateway.ts`, `paymentBoundary.ts`)
 
-- `verifyPaymentServerCommand` rejects any v2 command that supplies `paymentProtocol` without `network` or `network` without `paymentProtocol`.
+- `handlePaidRequest` cross-checks verified MPP credential `amountBaseUnits` and `currencyAddress` against the active route charge and configured Tempo asset before calling `onVerified` (`402 PAYMENT_MISMATCH`).
+- `verifyPaymentServerCommand` enforces atomic `(paymentProtocol, network)` pairing on v2 commands, validates CAIP-2 chain ID syntax (`/^eip155:[1-9]\d*$/`), ensures `mpp` uses Tempo chains and `x402` uses Base chains, and rejects any command whose `(currencyAddress, network, paymentProtocol)` fails `isAllowedCurrencyForMode` for the active `OBOE_NETWORK_MODE`.
 - `resolveVerifiedPaymentPrincipal` rejects if a browser Better Auth session (`authenticatedUser._id`) conflicts with `command.principalUserId` (`403 FORBIDDEN`), ensuring a signed-in caller cannot credit or probe another user's ID.
 
-### 5. HTTP Caching, Headers & Input Caps
+### 5. HTTP Caching, Request Correlation, Headers & Input Caps
 
-- **No-cache paid responses:** Unpaid `402` emits `Cache-Control: no-store` and comprehensive `Vary`; entitled/purchased `GET /api/skills/[id]/content` responses emit `Cache-Control: private, no-store` so proxies never cache private Markdown or `X-Oboe-Access-Token`.
+- **No-cache paid & mutation responses:** Unpaid `402` emits `Cache-Control: no-store` and comprehensive `Vary`; `okWrite(...)` defaults to `Cache-Control: private, no-store` and `problem(...)` defaults to `Cache-Control: no-store`, ensuring private Markdown, `X-Oboe-Access-Token`, write receipts, and errors are never cached by intermediaries. All API routes run behind `withApiRequestId` and return `X-Request-Id`.
 - **CSP & security headers (`next.config.ts`):** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and strict CSP.
 - **Input DoS limits:** Both Next.js parsers (`src/lib/api/parsers.ts`) and Convex mutations (`convex/rfs.ts`) enforce shared character caps (`shared/domain/strings.ts`).
 - **Redacted logging (`src/lib/observability/logger.ts`):** Keys matching secrets, keys, tokens, cookies, signatures, or authorization headers are replaced with `"[REDACTED]"` prior to stdout emission.
