@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 
 import { isAuthenticated } from "../auth-server";
+import { REQUEST_ID_HEADER, logEvent } from "../observability/logger";
 
 export type ResourceType =
   | "user"
@@ -80,6 +81,7 @@ export const problem = (
   status = 400,
   correlationId?: string,
   extras?: JsonObject,
+  headers?: HeadersInit,
 ) =>
   Response.json(
     {
@@ -89,7 +91,7 @@ export const problem = (
       ...(correlationId ? { correlationId } : {}),
       ...(extras ?? {}),
     },
-    { status },
+    headers ? { status, headers } : { status },
   );
 
 const readStructuredError = (error: unknown) => {
@@ -157,22 +159,43 @@ const statusForCode = (code: string) => {
   return code.startsWith("INVALID_") ? 400 : 500;
 };
 
-export const responseFromError = (error: unknown) => {
+export const responseFromError = (error: unknown, requestId?: string) => {
   const structured = readStructuredError(error);
+  const responseHeaders = requestId
+    ? { [REQUEST_ID_HEADER]: requestId }
+    : undefined;
   if (structured) {
     const status = structured.status ?? statusForCode(structured.code);
     if (status < 500 || structured.code in STATUS_BY_CODE) {
-      return problem(structured.code, structured.message, status);
+      logEvent("warn", "api.problem", {
+        ...(requestId ? { requestId } : {}),
+        code: structured.code,
+        status,
+      });
+      return problem(
+        structured.code,
+        structured.message,
+        status,
+        undefined,
+        undefined,
+        responseHeaders,
+      );
     }
   }
 
   const correlationId = crypto.randomUUID();
-  console.error(`[${correlationId}] Unhandled API error`, error);
+  logEvent("error", "api.internal_error", {
+    requestId: requestId ?? correlationId,
+    correlationId,
+    error,
+  });
   return problem(
     "INTERNAL_ERROR",
     "Unexpected server error.",
     500,
     correlationId,
+    undefined,
+    { [REQUEST_ID_HEADER]: requestId ?? correlationId },
   );
 };
 

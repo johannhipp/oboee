@@ -8,6 +8,11 @@ import {
 } from "@/lib/api/receipt-token";
 import { getToken } from "@/lib/auth-server";
 import { getActiveMaxPaymentBaseUnits } from "@/lib/mpp";
+import {
+  getOrCreateRequestId,
+  logEvent,
+  withRequestId,
+} from "@/lib/observability/logger";
 import { handlePaidRequest } from "@/lib/payments/gateway";
 import { createSignedPaymentServerCommand } from "@/lib/server-command";
 import { isPaymentBaseUnitsWithinCap } from "@/lib/tempo";
@@ -17,6 +22,7 @@ export async function GET(
   request: Request,
   context: RouteContext<"/api/skills/[id]/content">,
 ) {
+  const requestId = getOrCreateRequestId(request);
   try {
     const { id } = await context.params;
 
@@ -30,13 +36,25 @@ export async function GET(
           receiptReference: verifiedToken.receiptReference,
         });
         if (receiptAccess.valid) {
-          return ok({
-            resourceType: "skill",
-            resourceId: receiptAccess.skillId,
-            nextState: receiptAccess.status,
-            accessGranted: true,
-            contentMarkdown: receiptAccess.contentMarkdown,
+          logEvent("info", "skill.receipt_token_access", {
+            requestId,
+            skillId: receiptAccess.skillId,
+            purchaseId: verifiedToken.purchaseId,
           });
+          return withRequestId(
+            ok(
+              {
+                resourceType: "skill",
+                resourceId: receiptAccess.skillId,
+                nextState: receiptAccess.status,
+                accessGranted: true,
+                contentMarkdown: receiptAccess.contentMarkdown,
+              },
+              200,
+              { "Cache-Control": "private, no-store" },
+            ),
+            requestId,
+          );
         }
       }
     }
@@ -50,32 +68,48 @@ export async function GET(
     );
 
     if (!access.skill) {
-      return problem("NOT_FOUND", "Skill not found.", 404);
+      return withRequestId(problem("NOT_FOUND", "Skill not found.", 404), requestId);
     }
 
     if (access.hasAccess) {
       if (access.contentMarkdown === null) {
-        return problem("FORBIDDEN", "Skill access could not be verified.", 403);
+        return withRequestId(
+          problem("FORBIDDEN", "Skill access could not be verified.", 403),
+          requestId,
+        );
       }
-      return ok({
-        resourceType: "skill",
-        resourceId: access.skill._id,
-        nextState: access.skill.status,
-        accessGranted: true,
-        contentMarkdown: access.contentMarkdown,
-      });
+      return withRequestId(
+        ok(
+          {
+            resourceType: "skill",
+            resourceId: access.skill._id,
+            nextState: access.skill.status,
+            accessGranted: true,
+            contentMarkdown: access.contentMarkdown,
+          },
+          200,
+          { "Cache-Control": "private, no-store" },
+        ),
+        requestId,
+      );
     }
 
     if (access.skill.status !== "published") {
-      return problem("INVALID_STATE", "Skill is not available for purchase.", 409);
+      return withRequestId(
+        problem("INVALID_STATE", "Skill is not available for purchase.", 409),
+        requestId,
+      );
     }
 
     const maxBaseUnits = getActiveMaxPaymentBaseUnits();
     if (!isPaymentBaseUnitsWithinCap(access.skill.purchasePriceBaseUnits, maxBaseUnits)) {
-      return problem(
-        "INVALID_STATE",
-        `This listing is outside the active payment cap (${maxBaseUnits.toString()} base units).`,
-        409,
+      return withRequestId(
+        problem(
+          "INVALID_STATE",
+          `This listing is outside the active payment cap (${maxBaseUnits.toString()} base units).`,
+          409,
+        ),
+        requestId,
       );
     }
 
@@ -84,11 +118,12 @@ export async function GET(
       { minimumFractionDigits: 0 },
     );
 
-    return handlePaidRequest({
+    const response = await handlePaidRequest({
       request,
       amountDecimal: chargeAmount,
       amountBaseUnits: access.skill.purchasePriceBaseUnits,
       description: `Purchase skill ${id}`,
+      requestId,
       ...(access.viewerUserId
         ? {
             externalId: access.viewerUserId,
@@ -124,6 +159,14 @@ export async function GET(
           receiptReference: payment.receiptReference,
         });
 
+        logEvent("info", "skill.purchase_completed", {
+          requestId,
+          skillId: access.skill!._id,
+          purchaseId: purchase.purchaseId,
+          paymentProtocol: payment.paymentProtocol,
+          network: payment.network,
+        });
+
         return ok(
           {
             resourceType: "skill",
@@ -138,11 +181,15 @@ export async function GET(
             contentMarkdown: purchase.contentMarkdown,
           },
           200,
-          { "X-Oboe-Access-Token": accessToken },
+          {
+            "X-Oboe-Access-Token": accessToken,
+            "Cache-Control": "private, no-store",
+          },
         );
       },
     });
+    return withRequestId(response, requestId);
   } catch (error) {
-    return responseFromError(error);
+    return responseFromError(error, requestId);
   }
 }
