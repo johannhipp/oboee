@@ -15,6 +15,9 @@ export async function GET(
     const getDetail = authed ? fetchAuthQuery : fetchQuery;
 
     const detail = await getDetail(api.skills.getBySkill, { skillId: id });
-    return ok(toSkillDetailDto(detail));
+    return ok(toSkillDetailDto(detail), 200, {
+      "Cache-Control": "private, no-store",
+      Vary: "Cookie",
+    });
   });
 }

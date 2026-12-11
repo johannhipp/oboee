@@ -844,4 +844,61 @@ describe("payment recording", () => {
       ),
     ).rejects.toThrow("INVALID_COMMAND");
   });
+
+  it("rejects invalid currency or network on closed RFS before creating refund obligations", async () => {
+    const t = convexTest({ schema, modules });
+    const rfsId = await insertRfs(t, { status: "published" });
+
+    await expect(
+      recordPayment(t, {
+        operation: "fund",
+        resourceId: rfsId,
+        amountBaseUnits: BigInt(10),
+        currencyAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        paymentProtocol: "mpp",
+        network: "eip155:42431",
+        challengeId: "challenge-invalid-currency-closed",
+        receiptReference: `0x${"cc".repeat(32)}`,
+      }),
+    ).rejects.toThrow("INVALID_CURRENCY");
+
+    const [obligations, events] = await t.run((ctx) =>
+      Promise.all([
+        ctx.db.query("refundObligations").collect(),
+        ctx.db.query("paymentEvents").collect(),
+      ]),
+    );
+    expect(obligations).toHaveLength(0);
+    expect(events).toHaveLength(0);
+  });
+
+  it("blocks receipt replay across case-mismatched network strings", async () => {
+    const t = convexTest({ schema, modules });
+    const rfsId = await insertRfs(t);
+    const receiptReference = `0x${"dd".repeat(32)}`;
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert("paymentEvents", {
+        type: "fund",
+        resourceId: rfsId,
+        challengeId: "challenge-uppercase-network",
+        receiptReference,
+        amountBaseUnits: BigInt(10),
+        currencyAddress: TOKEN,
+        network: "EIP155:42431",
+        paymentProtocol: "mpp",
+        status: "accepted",
+      });
+    });
+
+    await expect(
+      t.run((ctx) =>
+        assertNoReceiptReplay(ctx, {
+          challengeId: "challenge-lowercase-replay",
+          receiptReference,
+          network: "eip155:42431",
+        }),
+      ),
+    ).rejects.toThrow("IDEMPOTENCY_CONFLICT");
+  });
 });
