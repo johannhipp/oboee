@@ -134,8 +134,11 @@ export const readMaxPaymentBaseUnits = (): bigint => {
 export const readServerCommandSecret = () =>
   requiredSecret("OBOE_SERVER_COMMAND_SECRET", process.env.OBOE_SERVER_COMMAND_SECRET);
 
+export const isMppEnabled = () =>
+  process.env.MPP_ENABLED?.trim().toLowerCase() !== "false";
+
 export const readMppServerConfigurationOptional = () => {
-  if (process.env.MPP_ENABLED?.trim().toLowerCase() === "false") {
+  if (!isMppEnabled()) {
     return null;
   }
   return readMppServerConfiguration();
@@ -211,11 +214,14 @@ export const readMppServerConfiguration = () => {
   };
 };
 
+export const isX402Enabled = () =>
+  process.env.X402_ENABLED?.trim().toLowerCase() !== "false";
+
 export const readX402ServerConfiguration = () => {
   const mode = readNetworkMode();
   const profile = getNetworkProfile(mode);
 
-  if (process.env.X402_ENABLED?.trim() === "false") {
+  if (!isX402Enabled()) {
     return null;
   }
 
