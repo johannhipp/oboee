@@ -77,4 +77,21 @@ describe("env-check validator", () => {
       "At least one payment rail (MPP or x402) must be enabled.",
     );
   });
+
+  it("rejects low-entropy placeholder secrets for MPP_SECRET_KEY and OBOE_SERVER_COMMAND_SECRET", () => {
+    const weakSecrets = validateOboeEnv(
+      {
+        ...baseValidTestnet,
+        MPP_SECRET_KEY: "a".repeat(64),
+        OBOE_SERVER_COMMAND_SECRET: "1234".repeat(8),
+      },
+      "testnet",
+    );
+    expect(weakSecrets.errors).toContain(
+      "MPP_SECRET_KEY must be a high-entropy secret of at least 32 characters (at least 8 distinct characters).",
+    );
+    expect(weakSecrets.errors).toContain(
+      "OBOE_SERVER_COMMAND_SECRET must be a high-entropy secret of at least 32 characters (at least 8 distinct characters).",
+    );
+  });
 });

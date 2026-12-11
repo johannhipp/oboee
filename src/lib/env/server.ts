@@ -5,6 +5,7 @@ import {
   MAX_CONVEX_INT64,
   type NetworkMode,
 } from "../../../shared/domain/networks";
+import { isStrongSecret } from "../../../shared/domain/secrets";
 import { normalizeEvmAddress } from "../../../shared/domain/strings";
 
 const PRIVATE_KEY_PATTERN = /^0x[a-fA-F0-9]{64}$/;
@@ -52,8 +53,10 @@ const requiredAddress = (name: string, rawValue: string | undefined) => {
 
 const requiredSecret = (name: string, rawValue: string | undefined) => {
   const value = rawValue?.trim();
-  if (!value || value.length < 32) {
-    return configurationError(`${name} must contain at least 32 characters.`);
+  if (!isStrongSecret(value)) {
+    return configurationError(
+      `${name} must be a high-entropy secret of at least 32 characters (at least 8 distinct characters).`,
+    );
   }
   return value;
 };

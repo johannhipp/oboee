@@ -39,6 +39,7 @@ NEXT_PUBLIC_CONVEX_URL="" NEXT_PUBLIC_CONVEX_SITE_URL="" npm run deploy:vinext
 
 - **SQLite Durable Object Replay Store (`MppxStore`):** `cloudflare.config.ts` exports `MppxStore` alongside `src/worker.ts`. In Cloudflare Workers, `src/lib/mpp-store.ts` backs MPP challenge replay protection and fee-sponsor budget state with a 64-shard SQLite Durable Object (`replayShards: 64`) via `src/lib/mpp-store-worker.ts`, while local Next dev and Vitest fall back cleanly to `Store.memory()`.
 - **Unused MPP HTML UI Stripping (`vite.config.ts`):** `src/lib/mpp.ts` explicitly sets `html: false` inside `tempoCharge(...)`, and `stripUnusedMppHtml()` in `vite.config.ts` replaces `mppx`'s dynamically imported `./internal/html.gen.js` (~1.06 MB raw / ~279 KB gzip) with an empty virtual module. This cuts the production Worker upload size from ~3.27 MiB (~902 KiB gzip) to **~2.21 MiB (~632 KiB gzip)**.
+- **Deferred Edge MPP Module Loading (`gateway.ts`, `src/lib/env/server.ts`):** Non-MPP API routes and x402 requests import lightweight helpers (`readActiveFundingTokenAddress`, `readMaxPaymentBaseUnits`, `readServerCommandSecret`) from `src/lib/env/server.ts` while `handlePaidRequest` lazy-loads `../mpp`, `mppx`, `mppx/nextjs`, and `../api/payment` via dynamic `import(...)` only when MPP is enabled and invoked.
 
 ---
 

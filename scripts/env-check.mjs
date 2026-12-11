@@ -74,11 +74,16 @@ export const validateOboeEnv = (env, requestedMode) => {
   if (!isUrl(env.NEXT_PUBLIC_CONVEX_SITE_URL)) {
     errors.push("NEXT_PUBLIC_CONVEX_SITE_URL must be a valid URL.");
   }
-  if (
-    !env.OBOE_SERVER_COMMAND_SECRET ||
-    env.OBOE_SERVER_COMMAND_SECRET.trim().length < 32
-  ) {
-    errors.push("OBOE_SERVER_COMMAND_SECRET must be at least 32 characters.");
+  const isStrongSecret = (v) => {
+    if (typeof v !== "string") return false;
+    const trimmed = v.trim();
+    return trimmed.length >= 32 && new Set(trimmed.toLowerCase()).size >= 8;
+  };
+
+  if (!isStrongSecret(env.OBOE_SERVER_COMMAND_SECRET)) {
+    errors.push(
+      "OBOE_SERVER_COMMAND_SECRET must be a high-entropy secret of at least 32 characters (at least 8 distinct characters).",
+    );
   }
 
   if (mode === "mainnet") {
@@ -93,8 +98,10 @@ export const validateOboeEnv = (env, requestedMode) => {
   }
 
   if (mppEnabled) {
-    if (!env.MPP_SECRET_KEY || env.MPP_SECRET_KEY.trim().length < 32) {
-      errors.push("MPP_SECRET_KEY must be at least 32 characters.");
+    if (!isStrongSecret(env.MPP_SECRET_KEY)) {
+      errors.push(
+        "MPP_SECRET_KEY must be a high-entropy secret of at least 32 characters (at least 8 distinct characters).",
+      );
     }
     if (!isAddress(env.MPP_RECIPIENT_ESCROW_ADDRESS)) {
       errors.push("MPP_RECIPIENT_ESCROW_ADDRESS must be a valid nonzero EVM address.");
