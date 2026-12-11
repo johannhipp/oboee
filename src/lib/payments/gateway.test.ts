@@ -246,4 +246,72 @@ describe("Unified MPP + x402 payment gateway", () => {
 
     expect(onVerified).not.toHaveBeenCalled();
   });
+
+  it("preserves private no-store cache headers and Vary on verified MPP responses", async () => {
+    configureDualTestnet();
+
+    vi.spyOn(Mpp, "getMppxContextOptional").mockReturnValue({
+      instance: {
+        charge: () => async () => ({
+          status: "receipt",
+          withReceipt: async (res?: Response) => res ?? null,
+        }),
+      } as unknown as ReturnType<typeof Mpp.getMppx>,
+      network: {
+        mode: "testnet",
+        networkName: "tempo-moderato",
+        chainId: 42_431,
+        caip2: "eip155:42431",
+        currency: "0x20c0000000000000000000000000000000000000",
+        recipient: "0x1111111111111111111111111111111111111111",
+        rpcUrl: "https://rpc.moderato.tempo.xyz",
+        testnet: true,
+      },
+    });
+
+    const credential = Credential.serialize(
+      Credential.from({
+        challenge: Challenge.from({
+          id: "challenge-valid-vary",
+          method: "tempo",
+          intent: "charge",
+          realm: "oboe.sh",
+          request: {
+            amount: "3000",
+            currency: "0x20c0000000000000000000000000000000000000",
+          },
+        }),
+        payload: {
+          type: "hash",
+          hash: `0x${"cc".repeat(32)}`,
+        },
+      }),
+    );
+
+    const response = await handlePaidRequest({
+      request: new Request("https://oboe.sh/api/skills/1/content", {
+        method: "GET",
+        headers: { Authorization: credential },
+      }),
+      amountDecimal: "0.003",
+      amountBaseUnits: BigInt(3000),
+      description: "Purchase skill 1",
+      onVerified: async () =>
+        Response.json(
+          { status: "ok" },
+          {
+            headers: {
+              "Cache-Control": "private, no-store",
+              Vary: "Cookie, Authorization, PAYMENT-SIGNATURE, X-PAYMENT, X-Oboe-Access-Token",
+            },
+          },
+        ),
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(response.headers.get("Vary")).toBe(
+      "Cookie, Authorization, PAYMENT-SIGNATURE, X-PAYMENT, X-Oboe-Access-Token",
+    );
+  });
 });

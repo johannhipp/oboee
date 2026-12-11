@@ -484,12 +484,20 @@ const parseVerifyResponse = (raw: unknown): X402Types.VerifyResponse => {
       502,
     );
   }
+  if (candidate.payer !== undefined && typeof candidate.payer !== "string") {
+    throw new HttpProblem(
+      "PAYMENT_SETTLEMENT_FAILED",
+      "x402 facilitator verify response included a malformed payer.",
+      502,
+    );
+  }
   return candidate as X402Types.VerifyResponse;
 };
 
 const parseSettleResponse = (
   raw: unknown,
   expectedNetwork: string,
+  requestId?: string,
 ): X402Types.SettleResponse => {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new HttpProblem(
@@ -505,8 +513,17 @@ const parseSettleResponse = (
         ? candidate.errorMessage
         : typeof candidate.errorReason === "string"
           ? candidate.errorReason
-          : "x402 facilitator settlement did not succeed.";
-    throw new HttpProblem("PAYMENT_SETTLEMENT_FAILED", reason, 402);
+          : undefined;
+    logEvent("warn", "x402.facilitator_rejected", {
+      ...(requestId ? { requestId } : {}),
+      path: "/settle",
+      ...(reason ? { reason } : {}),
+    });
+    throw new HttpProblem(
+      "PAYMENT_SETTLEMENT_FAILED",
+      "x402 facilitator settlement did not succeed.",
+      402,
+    );
   }
   if (
     typeof candidate.transaction !== "string" ||
@@ -519,13 +536,20 @@ const parseSettleResponse = (
     );
   }
   if (
-    typeof candidate.network === "string" &&
+    typeof candidate.network !== "string" ||
     normalizeNetworkId(candidate.network) !== expectedNetwork.toLowerCase()
   ) {
     throw new HttpProblem(
       "PAYMENT_SETTLEMENT_FAILED",
-      `x402 facilitator settled on unexpected network (${candidate.network}).`,
-      402,
+      `x402 facilitator settled on unexpected network (${typeof candidate.network === "string" ? candidate.network : "missing"}).`,
+      502,
+    );
+  }
+  if (candidate.payer !== undefined && typeof candidate.payer !== "string") {
+    throw new HttpProblem(
+      "PAYMENT_SETTLEMENT_FAILED",
+      "x402 facilitator settle response included a malformed payer.",
+      502,
     );
   }
   return candidate as X402Types.SettleResponse;
@@ -681,13 +705,30 @@ export const verifyAndSettleX402Payment = async (
     }
   };
 
+  const auth = parsed.authorization!;
+  const expectedPayer = auth.from!.trim().toLowerCase();
+
   const verifyResult = parseVerifyResponse(await callFacilitator("/verify"));
-  if (!verifyResult.isValid) {
+  if (
+    verifyResult.payer &&
+    verifyResult.payer.trim().toLowerCase() !== expectedPayer
+  ) {
     throw new HttpProblem(
       "INVALID_CHALLENGE",
-      verifyResult.invalidMessage ??
-        verifyResult.invalidReason ??
-        "x402 payment authorization was rejected.",
+      "x402 facilitator payer does not match signed authorization.",
+      402,
+    );
+  }
+  if (!verifyResult.isValid) {
+    const reason = verifyResult.invalidMessage ?? verifyResult.invalidReason;
+    logEvent("warn", "x402.facilitator_rejected", {
+      ...(input.requestId ? { requestId: input.requestId } : {}),
+      path: "/verify",
+      ...(reason ? { reason } : {}),
+    });
+    throw new HttpProblem(
+      "INVALID_CHALLENGE",
+      "x402 payment authorization was rejected.",
       402,
     );
   }
@@ -695,9 +736,18 @@ export const verifyAndSettleX402Payment = async (
   const settleResult = parseSettleResponse(
     await callFacilitator("/settle"),
     config.network,
+    input.requestId,
   );
-
-  const auth = parsed.authorization!;
+  if (
+    settleResult.payer &&
+    settleResult.payer.trim().toLowerCase() !== expectedPayer
+  ) {
+    throw new HttpProblem(
+      "PAYMENT_SETTLEMENT_FAILED",
+      "x402 facilitator settlement payer does not match signed authorization.",
+      502,
+    );
+  }
   const challengeKeyMaterial = `${config.network.toLowerCase()}:${auth.from!.trim().toLowerCase()}:${auth.nonce!.trim().toLowerCase()}`;
   const challengeId = `x402:${await sha256Hex(challengeKeyMaterial)}`;
   const encodedResponse = X402Header.encodePaymentResponse(settleResult);
