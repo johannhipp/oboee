@@ -130,5 +130,5 @@ Edge HTTP/2 Rapid Reset Mitigation        │ ┌─ funding ──────�
 
 ## 6. UX Creep & Mobile Verification Log
 
-- **Waves 1–19 Posture (Zero UX Creep Confirmed):** All post-MVP security hardening, dual-rail x402 parity, Cloudflare Workers (`vinext`) migration, Durable Object replay protection, bundle stripping, `oxlint`/`outtrue` enforcement, observability, Convex ledger normalization, and agent documentation expansions were implemented without altering page chrome, CSS tokens, layout rails, or visual UI copy.
+- **Waves 1–24 Posture (Zero UX Creep Confirmed):** Across the entire post-MVP iteration, all security hardening, dual-rail x402 parity, Cloudflare Workers (`vinext`) migration, Durable Object replay protection, bundle stripping, `oxlint`/`outtrue` enforcement, observability, Convex ledger normalization, and documentation expansions were implemented with zero alterations to UI components, CSS tokens, layout rails, or visual copy.
 - **Playwright Mobile Viewport Verification (`390x844`, `e2e/mvp.spec.ts` `"mobile public pages"`):** Passed against `/` (Home), `/browse`, `/docs`, and `/sign-in` with **0 horizontal overflow**, verifying that the ASCII hero, pill header, copy surfaces, and table rows stay intact at mobile widths.
