@@ -458,6 +458,16 @@ const assertPayloadMatchesRequirements = (
     );
   }
   if (
+    validBefore >
+    nowSeconds +
+      BigInt(requirements.maxTimeoutSeconds) +
+      AUTH_CLOCK_SKEW_SECONDS
+  ) {
+    throw new PaymentCredentialError(
+      "x402 authorization exceeds the maximum payment timeout.",
+    );
+  }
+  if (
     !parsed.signature ||
     !HEX_BYTES_PATTERN.test(parsed.signature) ||
     parsed.signature.length % 2 !== 0 ||
@@ -676,7 +686,8 @@ export const verifyAndSettleX402Payment = async (
   const rawBindingToken = headerBinding || parsed.bindingToken;
   let principalUserId: string | undefined;
   if (rawBindingToken) {
-    const resourcePath = new URL(input.resourceUrl).pathname;
+    const expectedUrl = new URL(input.resourceUrl);
+    const resourcePath = `${expectedUrl.pathname}${expectedUrl.search}`;
     const verifiedPrincipal = await verifyX402BindingToken(rawBindingToken, {
       resourcePath,
       amountBaseUnits: input.amountBaseUnits,

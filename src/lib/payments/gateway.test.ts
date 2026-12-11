@@ -64,9 +64,12 @@ describe("Unified MPP + x402 payment gateway", () => {
     const getContextOptional = vi.spyOn(Mpp, "getMppxContextOptional");
 
     const response = await handlePaidRequest({
-      request: new Request("https://oboe.sh/api/rfs/123/fund", {
-        method: "POST",
-      }),
+      request: new Request(
+        "https://oboe.sh/api/rfs/123/fund?asset=usdc&campaign=summer",
+        {
+          method: "POST",
+        },
+      ),
       amountDecimal: "0.003",
       amountBaseUnits: BigInt(3000),
       description: "Fund RFS 123",
@@ -85,7 +88,9 @@ describe("Unified MPP + x402 payment gateway", () => {
     expect(mppChallenge.opaque).toBeTruthy();
     expect(
       JSON.parse(Buffer.from(mppChallenge.opaque!, "base64url").toString()),
-    ).toMatchObject({ _mppx_scope: "POST /api/rfs/123/fund" });
+    ).toMatchObject({
+      _mppx_scope: "POST /api/rfs/123/fund?asset=usdc&campaign=summer",
+    });
     expect(
       Challenge.verify(mppChallenge, {
         secretKey: "0123456789abcdef0123456789abcdef",
@@ -96,11 +101,18 @@ describe("Unified MPP + x402 payment gateway", () => {
     expect(bindingToken).toBeTruthy();
     await expect(
       verifyX402BindingToken(bindingToken!, {
-        resourcePath: "/api/rfs/123/fund",
+        resourcePath: "/api/rfs/123/fund?asset=usdc&campaign=summer",
         amountBaseUnits: BigInt(3000),
         network: "eip155:84532",
       }),
     ).resolves.toBe("user-123");
+    await expect(
+      verifyX402BindingToken(bindingToken!, {
+        resourcePath: "/api/rfs/123/fund?asset=usdc&campaign=other",
+        amountBaseUnits: BigInt(3000),
+        network: "eip155:84532",
+      }),
+    ).resolves.toBeNull();
 
     const body = (await response.json()) as {
       status: string;
