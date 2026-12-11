@@ -76,4 +76,21 @@ describe("structured observability logger", () => {
     const res = withRequestId(Response.json({ status: "ok" }), "req-xyz1");
     expect(res.headers.get(REQUEST_ID_HEADER)).toBe("req-xyz1");
   });
+
+  it("redacts expanded sensitive keys and scrubs inline Bearer/Payment credentials in strings and errors", () => {
+    const redacted = redactLogFields({
+      xOboePaymentBinding: "payload.sig",
+      credential: "raw-credential",
+      detail: "Upstream rejected Bearer super_secret_token_1234",
+      error: new Error("Failed with Payment abcdefghijklmnop"),
+    }) as Record<string, unknown>;
+
+    expect(redacted.xOboePaymentBinding).toBe("[REDACTED]");
+    expect(redacted.credential).toBe("[REDACTED]");
+    expect(redacted.detail).toBe("Upstream rejected Bearer [REDACTED]");
+    expect(redacted.error).toEqual({
+      name: "Error",
+      message: "Failed with Payment [REDACTED]",
+    });
+  });
 });

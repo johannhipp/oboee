@@ -8,10 +8,10 @@ Oboe's telemetry spans three boundaries with zero third-party SDK bloat:
 
 - **Edge HTTP & Payment Routes** emit single-line structured JSON logs (`src/lib/observability/logger.ts`) captured automatically by Cloudflare Workers Logs (`observability.enabled = true` in `cloudflare.config.ts`). Every response echoes `X-Request-Id`.
 - **Readiness Endpoint** (`GET /api/health`) reports safe boolean configuration checks (`convex`, `mpp`, `x402`) and active `networkMode` without leaking backend URLs, addresses, or secret keys.
-- **Convex Internal Ops Queries** (`convex/observability.ts`) expose `internalQuery` diagnostics for refund obligations, expired claim leases, and payment-event counts by protocol.
+- **Convex Internal Ops Queries** (`convex/observability.ts`) expose `internalQuery` diagnostics for refund obligations, expired claim leases, expired review windows awaiting finalization, and payment-event counts by protocol.
 
 > [!NOTE]
-> Structured logs pass through `redactLogFields`, which masks any key matching `secret`, `token`, `key`, `password`, `authorization`, `cookie`, `signature`, `payment-signature`, `x-payment`, or `private` to `"[REDACTED]"` and converts `bigint` base-unit values to decimal strings.
+> Structured logs pass through `redactLogFields`, which masks any key matching `secret`, `token`, `key`, `password`, `authorization`, `cookie`, `signature`, `payment-signature`, `x-payment`, `private`, `binding`, `credential`, `bearer`, `jwt`, `session`, `passphrase`, `mnemonic`, or `seed` to `"[REDACTED]"`, scrubs inline `Bearer <token>` / `Payment <token>` substrings inside log strings and `Error.message`, and converts `bigint` base-unit values to decimal strings.
 
 ## Architecture & Signal Flow
 
@@ -107,6 +107,9 @@ npx convex run observability:listPendingRefundObligations '{"limit":25}'
 
 # 3. List funded RFS requests whose claim lease has expired
 npx convex run observability:listStaleClaims '{"limit":25}'
+
+# 4. List in_review RFS requests whose review window has expired
+npx convex run observability:listExpiredReviews '{"limit":25}'
 ```
 
 ## Alerting Thresholds
