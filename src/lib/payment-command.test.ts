@@ -23,4 +23,20 @@ describe("Tempo CLI payment handoff", () => {
     expect(command).toContain("Authorization: $AUTHORIZATION");
     expect(command).toContain("{\"amount\":\"0.001\"}");
   });
+
+  it("switches to Tempo Mainnet RPC and prompt when challenge carries mainnet chainId 4217", () => {
+    const encodedRequest = Buffer.from(
+      JSON.stringify({ methodDetails: { chainId: 4217 } }),
+    ).toString("base64url");
+    const command = buildTempoPaymentCommand({
+      challenge: `Payment id="c1", method="tempo", intent="charge", request="${encodedRequest}"`,
+      method: "POST",
+      url: "https://oboe.sh/api/rfs/rfs-id/fund",
+      jsonBody: { amount: "0.50" },
+    });
+
+    expect(command).toContain("Set MPPX_ACCOUNT to an explicitly selected Tempo Mainnet account");
+    expect(command).toContain("https://rpc.tempo.xyz");
+    expect(command).not.toContain("rpc.moderato.tempo.xyz");
+  });
 });

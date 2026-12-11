@@ -46,5 +46,31 @@ describe("instruction payment client", () => {
     });
 
     expect(instruction?.x402Command).toContain("--binding 'bind.tok'");
+    expect(instruction?.x402Command).not.toContain("--network mainnet");
+  });
+
+  it("emits --network mainnet in x402 commands when PAYMENT-REQUIRED targets Base Mainnet", () => {
+    const paymentRequired = Buffer.from(
+      JSON.stringify({
+        x402Version: 2,
+        accepts: [{ scheme: "exact", network: "eip155:8453", amount: "1000" }],
+      }),
+    ).toString("base64");
+    const response = new Response(null, {
+      status: 402,
+      headers: {
+        "PAYMENT-REQUIRED": paymentRequired,
+      },
+    });
+    const instruction = paymentInstructionFromResponse(response, {
+      intent: "purchase",
+      method: "GET",
+      url: "https://oboe.sh/api/skills/skill-1/content",
+    });
+
+    expect(instruction?.command).toContain("node scripts/pay-x402.mjs --network mainnet");
+    expect(instruction?.x402Command).toContain(
+      "node scripts/pay-x402.mjs --network mainnet",
+    );
   });
 });
