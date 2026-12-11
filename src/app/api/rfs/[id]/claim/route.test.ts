@@ -60,6 +60,7 @@ describe("POST /api/rfs/[id]/claim", () => {
       resourceType: "rfs",
       resourceId: "rfs_1",
       nextState: "funded",
+      claimExpiresAt: 1_800_000_000_000,
     });
 
     mocks.fetchAuthMutation.mockRejectedValueOnce(

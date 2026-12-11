@@ -345,4 +345,76 @@ describe("marketplace read model", () => {
       { title: "Zero backer request", kind: "request", count: 0 },
     ]);
   });
+
+  it("stabilizes item-anchored pagination across concurrent inserts and keeps legacy offset cursors", async () => {
+    const t = convexTest({ schema, modules });
+    const { firstInsertedId } = await t.run(async (ctx) => {
+      const base = {
+        authorUserId: "author",
+        description: "Pagination stability",
+        scope: "Scope",
+        tags: ["pagination"],
+        fundingThresholdBaseUnits: BigInt(100),
+        minimumContributionBaseUnits: BigInt(1),
+        currentAmountBaseUnits: BigInt(0),
+        fundingTokenAddress: TOKEN,
+        status: "open" as const,
+      };
+      const firstInsertedId = await ctx.db.insert("rfs", {
+        ...base,
+        title: "Older listing",
+      });
+      await ctx.db.insert("rfs", {
+        ...base,
+        title: "Newest initial listing",
+      });
+      return { firstInsertedId };
+    });
+
+    const page1 = await t.query(anyApi.marketplace.list, {
+      kind: "request",
+      limit: 1,
+    });
+    expect(page1.items).toHaveLength(1);
+    expect(page1.nextCursor).toMatch(/^item:/);
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert("rfs", {
+        authorUserId: "author",
+        title: "Concurrent listing inserted between pages",
+        description: "Pagination stability",
+        scope: "Scope",
+        tags: ["pagination"],
+        fundingThresholdBaseUnits: BigInt(100),
+        minimumContributionBaseUnits: BigInt(1),
+        currentAmountBaseUnits: BigInt(0),
+        fundingTokenAddress: TOKEN,
+        status: "open",
+      });
+    });
+
+    const page2 = await t.query(anyApi.marketplace.list, {
+      kind: "request",
+      limit: 1,
+      cursor: page1.nextCursor,
+    });
+    expect(page2.items).toHaveLength(1);
+    expect(page2.items[0].itemId).toBe(firstInsertedId);
+    expect(page2.items[0].itemId).not.toBe(page1.items[0].itemId);
+
+    // Numeric legacy offset cursor remains accepted
+    const offsetPage = await t.query(anyApi.marketplace.list, {
+      kind: "request",
+      limit: 1,
+      cursor: "1",
+    });
+    expect(offsetPage.items).toHaveLength(1);
+
+    await expect(
+      t.query(anyApi.marketplace.list, { cursor: "item:nonexistent-id" }),
+    ).rejects.toThrow("INVALID_CURSOR");
+    await expect(
+      t.query(anyApi.marketplace.list, { cursor: "item:" }),
+    ).rejects.toThrow("INVALID_CURSOR");
+  });
 });

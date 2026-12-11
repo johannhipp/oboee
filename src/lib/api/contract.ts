@@ -87,7 +87,8 @@ export const API_ROUTE_CONTRACT = [
     auth: "required",
     payment: "none",
     resource: "rfs",
-    description: "Claim a funded request (or reclaim an expired lease) as its researcher.",
+    description:
+      "Claim a funded request (or reclaim an expired lease) as its researcher; returns the claimExpiresAt lease deadline.",
   },
   {
     operationId: "unclaimRfs",

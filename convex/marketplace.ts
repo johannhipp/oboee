@@ -134,7 +134,23 @@ const parsePagination = (cursor: string | undefined, requestedLimit?: number) =>
     });
   }
   if (cursor === undefined) {
-    return { limit, offset: 0 };
+    return { limit, offset: 0, anchorItemId: null };
+  }
+  if (cursor.length > 128) {
+    throw new ConvexError({
+      code: "INVALID_CURSOR",
+      message: "Pagination cursor is invalid.",
+    });
+  }
+  if (cursor.startsWith("item:")) {
+    const anchorItemId = cursor.slice("item:".length);
+    if (!anchorItemId || /\s/.test(anchorItemId)) {
+      throw new ConvexError({
+        code: "INVALID_CURSOR",
+        message: "Pagination cursor is invalid.",
+      });
+    }
+    return { limit, offset: 0, anchorItemId };
   }
   if (!/^\d+$/.test(cursor)) {
     throw new ConvexError({
@@ -149,7 +165,7 @@ const parsePagination = (cursor: string | undefined, requestedLimit?: number) =>
       message: "Pagination cursor is invalid.",
     });
   }
-  return { limit, offset };
+  return { limit, offset, anchorItemId: null };
 };
 
 const itemBountyValue = (item: MarketplaceItem): bigint =>
@@ -243,7 +259,10 @@ export const list = query({
       });
     }
 
-    const { limit, offset } = parsePagination(args.cursor, args.limit);
+    const { limit, offset, anchorItemId } = parsePagination(
+      args.cursor,
+      args.limit,
+    );
     const sort: MarketplaceSort = args.sort ?? "recent";
     const normalizedQuery = (args.q ?? "").trim().toLowerCase();
     const queryTokens = tokenizeQuery(args.q ?? "");
@@ -426,12 +445,29 @@ export const list = query({
       )
       .map((entry) => entry.item);
 
-    const items = scored.slice(offset, offset + limit);
-    const nextOffset = offset + items.length;
-    const isDone = nextOffset >= scored.length;
+    let startIndex = offset;
+    if (anchorItemId !== null) {
+      const anchorIndex = scored.findIndex(
+        (item) => item.itemId === anchorItemId,
+      );
+      if (anchorIndex < 0) {
+        throw new ConvexError({
+          code: "INVALID_CURSOR",
+          message:
+            "Pagination cursor no longer identifies a marketplace item.",
+        });
+      }
+      startIndex = anchorIndex + 1;
+    }
+
+    const items = scored.slice(startIndex, startIndex + limit);
+    const isDone = startIndex + items.length >= scored.length;
     return {
       items,
-      nextCursor: isDone ? null : nextOffset.toString(),
+      nextCursor:
+        isDone || items.length === 0
+          ? null
+          : `item:${items[items.length - 1]!.itemId}`,
       isDone,
     };
   },
