@@ -157,7 +157,7 @@ describe("Unified MPP + x402 payment gateway", () => {
     ).rejects.toThrow("MPP payment processing is disabled");
   });
 
-  it("rejects mismatched MPP amount or currency before invoking onVerified", async () => {
+  it("rejects mismatched MPP amount, currency, or recipient before invoking onVerified", async () => {
     configureDualTestnet();
     const onVerified = vi.fn(async () => Response.json({ status: "ok" }));
 
@@ -210,7 +210,9 @@ describe("Unified MPP + x402 payment gateway", () => {
         description: "Fund RFS 123",
         onVerified,
       }),
-    ).rejects.toThrow("did not match expected amount or currency");
+    ).rejects.toThrow(
+      "did not match expected amount, currency, or recipient",
+    );
 
     const wrongCurrencyCredential = Credential.serialize(
       Credential.from({
@@ -242,20 +244,58 @@ describe("Unified MPP + x402 payment gateway", () => {
         description: "Fund RFS 123",
         onVerified,
       }),
-    ).rejects.toThrow("did not match expected amount or currency");
+    ).rejects.toThrow(
+      "did not match expected amount, currency, or recipient",
+    );
+
+    const wrongRecipientCredential = Credential.serialize(
+      Credential.from({
+        challenge: Challenge.from({
+          id: "challenge-wrong-recipient",
+          method: "tempo",
+          intent: "charge",
+          realm: "oboe.sh",
+          request: {
+            amount: "3000",
+            currency: "0x20c0000000000000000000000000000000000000",
+            recipient: "0x9999999999999999999999999999999999999999",
+          },
+        }),
+        payload: {
+          type: "hash",
+          hash: `0x${"cc".repeat(32)}`,
+        },
+      }),
+    );
+
+    await expect(
+      handlePaidRequest({
+        request: new Request("https://oboe.sh/api/rfs/123/fund", {
+          method: "POST",
+          headers: { Authorization: wrongRecipientCredential },
+        }),
+        amountDecimal: "0.003",
+        amountBaseUnits: BigInt(3000),
+        description: "Fund RFS 123",
+        onVerified,
+      }),
+    ).rejects.toThrow(
+      "did not match expected amount, currency, or recipient",
+    );
 
     expect(onVerified).not.toHaveBeenCalled();
   });
 
-  it("preserves private no-store cache headers and Vary on verified MPP responses", async () => {
+  it("passes route scope during verification and preserves private no-store cache headers and Vary on verified MPP responses", async () => {
     configureDualTestnet();
+    const chargeMock = vi.fn(() => async () => ({
+      status: "receipt" as const,
+      withReceipt: async (res?: Response) => res ?? null,
+    }));
 
     vi.spyOn(Mpp, "getMppxContextOptional").mockReturnValue({
       instance: {
-        charge: () => async () => ({
-          status: "receipt",
-          withReceipt: async (res?: Response) => res ?? null,
-        }),
+        charge: chargeMock,
       } as unknown as ReturnType<typeof Mpp.getMppx>,
       network: {
         mode: "testnet",
@@ -309,6 +349,9 @@ describe("Unified MPP + x402 payment gateway", () => {
     });
 
     expect(response.status).toBe(200);
+    expect(chargeMock).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: "GET /api/skills/1/content" }),
+    );
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(response.headers.get("Vary")).toBe(
       "Cookie, Authorization, PAYMENT-SIGNATURE, X-PAYMENT, X-Oboe-Access-Token",

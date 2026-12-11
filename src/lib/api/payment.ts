@@ -119,10 +119,28 @@ export const readVerifiedPayment = (request: Request) => {
     throw new PaymentCredentialError("Paid credential payload type was unsupported.");
   }
 
+  const rawRecipient = fields.recipient;
+  let recipient: string | undefined;
+  if (rawRecipient !== undefined) {
+    if (typeof rawRecipient !== "string") {
+      throw new PaymentCredentialError(
+        "Paid credential recipient was not a nonzero EVM address.",
+      );
+    }
+    const normalizedRecipient = normalizeEvmAddress(rawRecipient);
+    if (!normalizedRecipient) {
+      throw new PaymentCredentialError(
+        "Paid credential recipient was not a nonzero EVM address.",
+      );
+    }
+    recipient = normalizedRecipient;
+  }
+
   return {
     amountBaseUnits: BigInt(amount),
     challengeId,
     currencyAddress,
+    ...(recipient ? { recipient } : {}),
     principalUserId,
     receiptReference,
   };

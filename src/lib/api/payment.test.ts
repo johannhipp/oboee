@@ -14,6 +14,7 @@ const buildRequest = (params: {
   id?: string;
   amount?: string;
   currency?: string;
+  recipient?: unknown;
   externalId?: unknown;
   payload?: Record<string, unknown>;
 }) => {
@@ -25,6 +26,9 @@ const buildRequest = (params: {
     request: {
       amount: params.amount ?? "3000",
       currency: params.currency ?? PATH_USD,
+      ...(params.recipient !== undefined
+        ? { recipient: params.recipient }
+        : {}),
       ...(params.externalId !== undefined
         ? { externalId: params.externalId }
         : {}),
@@ -48,12 +52,16 @@ const buildRequest = (params: {
 describe("MPP verified payment credential parser", () => {
   it("normalizes hash and transaction credentials with bounded fields", () => {
     const hashParsed = readVerifiedPayment(
-      buildRequest({ externalId: "  user-42  " }),
+      buildRequest({
+        recipient: " 0x11111111111111111111111111111111111111AB ",
+        externalId: "  user-42  ",
+      }),
     );
     expect(hashParsed).toEqual({
       amountBaseUnits: BigInt(3000),
       challengeId: "challenge-valid-1",
       currencyAddress: PATH_USD,
+      recipient: "0x11111111111111111111111111111111111111ab",
       principalUserId: "user-42",
       receiptReference: `0x${"aa".repeat(32)}`,
     });
@@ -83,6 +91,16 @@ describe("MPP verified payment credential parser", () => {
       "not-an-address",
     ]) {
       expect(() => readVerifiedPayment(buildRequest({ currency }))).toThrow(
+        "nonzero EVM address",
+      );
+    }
+
+    for (const recipient of [
+      "0x0000000000000000000000000000000000000000",
+      "not-a-recipient",
+      123,
+    ]) {
+      expect(() => readVerifiedPayment(buildRequest({ recipient }))).toThrow(
         "nonzero EVM address",
       );
     }
