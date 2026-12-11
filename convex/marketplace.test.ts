@@ -144,4 +144,75 @@ describe("marketplace read model", () => {
     expect(multiWord.items).toHaveLength(1);
     expect(multiWord.items[0].title).toBe("Large bounty HTTP2 NGINX");
   });
+
+  it("prioritizes exact/prefix search hits, breaks equal funding-ratio ties cleanly, and filters by authorId", async () => {
+    const t = convexTest({ schema, modules });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("rfs", {
+        authorUserId: "author-a",
+        title: "Body mention only",
+        description: "Covers tempo replay protection details",
+        scope: "Scope",
+        tags: ["misc"],
+        fundingThresholdBaseUnits: BigInt(100),
+        minimumContributionBaseUnits: BigInt(1),
+        currentAmountBaseUnits: BigInt(50),
+        fundingTokenAddress: TOKEN,
+        status: "open",
+      });
+      await ctx.db.insert("rfs", {
+        authorUserId: "author-a",
+        title: "Tempo replay protection",
+        description: "Covers edge checks",
+        scope: "Scope",
+        tags: ["tempo"],
+        fundingThresholdBaseUnits: BigInt(1_000),
+        minimumContributionBaseUnits: BigInt(1),
+        currentAmountBaseUnits: BigInt(500),
+        fundingTokenAddress: TOKEN,
+        status: "open",
+      });
+      await ctx.db.insert("rfs", {
+        authorUserId: "author-a",
+        title: "Cancelled item",
+        description: "Should not appear",
+        scope: "Scope",
+        tags: ["tempo"],
+        fundingThresholdBaseUnits: BigInt(500),
+        minimumContributionBaseUnits: BigInt(1),
+        currentAmountBaseUnits: BigInt(0),
+        fundingTokenAddress: TOKEN,
+        status: "cancelled",
+      });
+      await ctx.db.insert("rfs", {
+        authorUserId: "author-b",
+        title: "Other author listing",
+        description: "Should be excluded when filtering author-a",
+        scope: "Scope",
+        tags: ["tempo"],
+        fundingThresholdBaseUnits: BigInt(500),
+        minimumContributionBaseUnits: BigInt(1),
+        currentAmountBaseUnits: BigInt(250),
+        fundingTokenAddress: TOKEN,
+        status: "open",
+      });
+    });
+
+    const exactSearch = await t.query(anyApi.marketplace.list, {
+      q: "Tempo replay protection",
+    });
+    expect(exactSearch.items.map((item: { title: string }) => item.title)).toEqual([
+      "Tempo replay protection",
+      "Body mention only",
+    ]);
+
+    const tieBreak = await t.query(anyApi.marketplace.list, {
+      sort: "nearly_funded",
+      authorId: "author-a",
+    });
+    expect(tieBreak.items.map((item: { title: string }) => item.title)).toEqual([
+      "Tempo replay protection",
+      "Body mention only",
+    ]);
+  });
 });
