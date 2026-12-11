@@ -15,6 +15,9 @@ const BYTES32_HEX_PATTERN = /^0x[0-9a-fA-F]{64}$/;
 const TX_HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/;
 const UINT_STRING_PATTERN = /^(?:0|[1-9]\d*)$/;
 const AUTH_CLOCK_SKEW_SECONDS = BigInt(30);
+const MAX_X402_HEADER_LENGTH = 16_384;
+const MAX_X402_SIGNATURE_HEX_LENGTH = 4_096;
+const MAX_UINT256 = (BigInt(1) << BigInt(256)) - BigInt(1);
 
 const EIP3009_TYPES = {
   TransferWithAuthorization: [
@@ -171,6 +174,7 @@ type ParsedX402Header = {
     amount?: string;
     asset?: string;
     payTo?: string;
+    extra?: unknown;
   };
 };
 
@@ -204,6 +208,11 @@ const parseX402SignatureHeader = (
   if (!rawHeader?.trim()) {
     throw new PaymentCredentialError(
       "Missing x402 PAYMENT-SIGNATURE header.",
+    );
+  }
+  if (rawHeader.trim().length > MAX_X402_HEADER_LENGTH) {
+    throw new PaymentCredentialError(
+      "x402 payment signature header exceeds maximum allowed size.",
     );
   }
 
@@ -337,6 +346,26 @@ const assertPayloadMatchesRequirements = (
     if (parsed.accepted.amount !== requirements.amount) {
       throw new PaymentCredentialError("x402 payment amount mismatch.");
     }
+    if (
+      parsed.accepted.extra &&
+      typeof parsed.accepted.extra === "object" &&
+      !Array.isArray(parsed.accepted.extra) &&
+      requirements.extra
+    ) {
+      const claimedExtra = parsed.accepted.extra as Record<string, unknown>;
+      for (const field of ["name", "version", "assetTransferMethod"] as const) {
+        const claimedValue = claimedExtra[field];
+        const expectedValue = requirements.extra[field];
+        if (
+          claimedValue !== undefined &&
+          (typeof claimedValue !== "string" || claimedValue !== expectedValue)
+        ) {
+          throw new PaymentCredentialError(
+            "x402 payment asset transfer metadata mismatch.",
+          );
+        }
+      }
+    }
   }
 
   const auth = parsed.authorization;
@@ -386,6 +415,11 @@ const assertPayloadMatchesRequirements = (
   const nowSeconds = BigInt(Math.floor(nowMs / 1000));
   const validAfter = BigInt(validAfterRaw);
   const validBefore = BigInt(validBeforeRaw);
+  if (validAfter > MAX_UINT256 || validBefore > MAX_UINT256) {
+    throw new PaymentCredentialError(
+      "x402 authorization validity timestamps exceed uint256.",
+    );
+  }
   if (validBefore <= validAfter) {
     throw new PaymentCredentialError(
       "x402 authorization validity window is inverted.",
@@ -405,7 +439,8 @@ const assertPayloadMatchesRequirements = (
     !parsed.signature ||
     !HEX_BYTES_PATTERN.test(parsed.signature) ||
     parsed.signature.length % 2 !== 0 ||
-    parsed.signature.length < 132
+    parsed.signature.length < 132 ||
+    parsed.signature.length > MAX_X402_SIGNATURE_HEX_LENGTH
   ) {
     throw new PaymentCredentialError(
       "x402 payment signature must be a valid hex signature.",

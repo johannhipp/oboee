@@ -74,7 +74,7 @@ export const createX402BindingToken = async (input: {
   const payload: X402BindingPayload = {
     v: 1,
     principalUserId,
-    resourcePath: input.resourcePath,
+    resourcePath,
     amountBaseUnits: input.amountBaseUnits.toString(),
     network,
     iat,
@@ -136,7 +136,7 @@ export const verifyX402BindingToken = async (
       typeof parsed.principalUserId !== "string" ||
       !parsed.principalUserId.trim() ||
       parsed.principalUserId.trim().length > 256 ||
-      parsed.resourcePath !== expected.resourcePath ||
+      parsed.resourcePath !== expected.resourcePath.trim() ||
       parsed.amountBaseUnits !== expected.amountBaseUnits.toString() ||
       typeof parsed.network !== "string" ||
       parsed.network.toLowerCase() !== expected.network.trim().toLowerCase() ||

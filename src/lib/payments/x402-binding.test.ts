@@ -127,4 +127,25 @@ describe("x402 binding tokens", () => {
       }),
     ).rejects.toThrow("timestamp");
   });
+
+  it("normalizes surrounding whitespace on resourcePath when creating and verifying tokens", async () => {
+    vi.stubEnv("OBOE_SERVER_COMMAND_SECRET", SECRET);
+
+    const token = await createX402BindingToken({
+      principalUserId: "  user-123  ",
+      resourcePath: "  /api/rfs/abc/fund  ",
+      amountBaseUnits: BigInt(3000),
+      network: " EIP155:84532 ",
+      iat: NOW,
+    });
+
+    await expect(
+      verifyX402BindingToken(token, {
+        resourcePath: "/api/rfs/abc/fund  ",
+        amountBaseUnits: BigInt(3000),
+        network: "eip155:84532",
+        now: NOW + 1_000,
+      }),
+    ).resolves.toBe("user-123");
+  });
 });
