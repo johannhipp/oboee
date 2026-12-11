@@ -7,6 +7,23 @@ const RUN_ID_PATTERN = /^[a-z0-9][a-z0-9-]{2,63}$/;
 const FUNDING_THRESHOLD_BASE_UNITS = BigInt(9_000);
 const MINIMUM_CONTRIBUTION_BASE_UNITS = BigInt(1_000);
 
+const assertDemoEnabled = () => {
+  if (process.env.OBOE_DEMO_ENABLED?.trim() !== "true") {
+    throw new ConvexError({
+      code: "FORBIDDEN",
+      message: "Demo fixtures are disabled in this deployment.",
+    });
+  }
+  const networkMode = process.env.OBOE_NETWORK_MODE?.trim().toLowerCase();
+  const environment = process.env.OBOE_ENVIRONMENT?.trim().toLowerCase();
+  if (networkMode === "mainnet" || environment === "production") {
+    throw new ConvexError({
+      code: "FORBIDDEN",
+      message: "Demo fixtures cannot run on mainnet or production deployments.",
+    });
+  }
+};
+
 export const prepareCveCrowdfundingDemo = internalMutation({
   args: {
     runId: v.string(),
@@ -19,6 +36,8 @@ export const prepareCveCrowdfundingDemo = internalMutation({
     nextState: v.literal("open"),
   }),
   handler: async (ctx, args) => {
+    assertDemoEnabled();
+
     const runId = args.runId.trim().toLowerCase();
     if (!RUN_ID_PATTERN.test(runId)) {
       throw new ConvexError({
