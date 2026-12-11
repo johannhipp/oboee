@@ -61,14 +61,18 @@ export const validateOboeEnv = (env, requestedMode) => {
     }
   };
 
+  const mppEnabled = env.MPP_ENABLED?.trim().toLowerCase() !== "false";
+  const x402Enabled = env.X402_ENABLED?.trim().toLowerCase() !== "false";
+
+  if (!mppEnabled && !x402Enabled) {
+    errors.push("At least one payment rail (MPP or x402) must be enabled.");
+  }
+
   if (!isUrl(env.NEXT_PUBLIC_CONVEX_URL)) {
     errors.push("NEXT_PUBLIC_CONVEX_URL must be a valid URL.");
   }
   if (!isUrl(env.NEXT_PUBLIC_CONVEX_SITE_URL)) {
     errors.push("NEXT_PUBLIC_CONVEX_SITE_URL must be a valid URL.");
-  }
-  if (!env.MPP_SECRET_KEY || env.MPP_SECRET_KEY.trim().length < 32) {
-    errors.push("MPP_SECRET_KEY must be at least 32 characters.");
   }
   if (
     !env.OBOE_SERVER_COMMAND_SECRET ||
@@ -76,50 +80,58 @@ export const validateOboeEnv = (env, requestedMode) => {
   ) {
     errors.push("OBOE_SERVER_COMMAND_SECRET must be at least 32 characters.");
   }
-  if (!isAddress(env.MPP_RECIPIENT_ESCROW_ADDRESS)) {
-    errors.push("MPP_RECIPIENT_ESCROW_ADDRESS must be a valid nonzero EVM address.");
-  }
 
-  const mppNetwork = env.MPP_NETWORK?.trim();
-  const fundingToken = env.MPP_FUNDING_TOKEN_ADDRESS?.trim().toLowerCase();
-
-  if (mode === "testnet") {
-    if (mppNetwork !== "tempo-moderato") {
-      errors.push('In testnet mode, MPP_NETWORK must be "tempo-moderato".');
-    }
-    if (
-      fundingToken &&
-      fundingToken !== "0x20c0000000000000000000000000000000000000"
-    ) {
-      errors.push(
-        "In testnet mode, MPP_FUNDING_TOKEN_ADDRESS must be Tempo Moderato pathUSD (0x20c0000000000000000000000000000000000000).",
-      );
-    }
-    if (env.OBOE_MAINNET_CONFIRMED?.trim() === "true") {
-      warnings.push("OBOE_MAINNET_CONFIRMED=true is set while checking testnet mode.");
-    }
-  } else {
+  if (mode === "mainnet") {
     if (env.OBOE_MAINNET_CONFIRMED?.trim() !== "true") {
       errors.push("In mainnet mode, OBOE_MAINNET_CONFIRMED=true is required.");
     }
     if (env.OBOE_DEMO_ENABLED?.trim() === "true") {
       errors.push("OBOE_DEMO_ENABLED must not be true in mainnet mode.");
     }
-    if (mppNetwork !== "tempo-mainnet") {
-      errors.push('In mainnet mode, MPP_NETWORK must be "tempo-mainnet".');
+  } else if (env.OBOE_MAINNET_CONFIRMED?.trim() === "true") {
+    warnings.push("OBOE_MAINNET_CONFIRMED=true is set while checking testnet mode.");
+  }
+
+  if (mppEnabled) {
+    if (!env.MPP_SECRET_KEY || env.MPP_SECRET_KEY.trim().length < 32) {
+      errors.push("MPP_SECRET_KEY must be at least 32 characters.");
     }
-    const allowedMainnet = [
-      "0x20c000000000000000000000b9537d11c60e8b50",
-      "0x20c0000000000000000000000000000000000000",
-    ];
-    if (!fundingToken || !allowedMainnet.includes(fundingToken)) {
-      errors.push(
-        "In mainnet mode, MPP_FUNDING_TOKEN_ADDRESS must be Tempo Mainnet USDC.e or pathUSD.",
-      );
+    if (!isAddress(env.MPP_RECIPIENT_ESCROW_ADDRESS)) {
+      errors.push("MPP_RECIPIENT_ESCROW_ADDRESS must be a valid nonzero EVM address.");
+    }
+
+    const mppNetwork = env.MPP_NETWORK?.trim();
+    const fundingToken = env.MPP_FUNDING_TOKEN_ADDRESS?.trim().toLowerCase();
+
+    if (mode === "testnet") {
+      if (mppNetwork !== "tempo-moderato") {
+        errors.push('In testnet mode, MPP_NETWORK must be "tempo-moderato".');
+      }
+      if (
+        fundingToken &&
+        fundingToken !== "0x20c0000000000000000000000000000000000000"
+      ) {
+        errors.push(
+          "In testnet mode, MPP_FUNDING_TOKEN_ADDRESS must be Tempo Moderato pathUSD (0x20c0000000000000000000000000000000000000).",
+        );
+      }
+    } else {
+      if (mppNetwork !== "tempo-mainnet") {
+        errors.push('In mainnet mode, MPP_NETWORK must be "tempo-mainnet".');
+      }
+      const allowedMainnet = [
+        "0x20c000000000000000000000b9537d11c60e8b50",
+        "0x20c0000000000000000000000000000000000000",
+      ];
+      if (!fundingToken || !allowedMainnet.includes(fundingToken)) {
+        errors.push(
+          "In mainnet mode, MPP_FUNDING_TOKEN_ADDRESS must be Tempo Mainnet USDC.e or pathUSD.",
+        );
+      }
     }
   }
 
-  if (env.X402_ENABLED?.trim() !== "false") {
+  if (x402Enabled) {
     const x402Network = env.X402_NETWORK?.trim().toLowerCase();
     const expectedX402Network = mode === "mainnet" ? "eip155:8453" : "eip155:84532";
     if (x402Network && x402Network !== expectedX402Network) {
@@ -127,7 +139,11 @@ export const validateOboeEnv = (env, requestedMode) => {
         `In ${mode} mode, X402_NETWORK must be "${expectedX402Network}".`,
       );
     }
-    if (env.X402_RECIPIENT_ADDRESS && !isAddress(env.X402_RECIPIENT_ADDRESS)) {
+    const x402Recipient =
+      env.X402_RECIPIENT_ADDRESS?.trim() || env.MPP_RECIPIENT_ESCROW_ADDRESS?.trim();
+    if (!mppEnabled && !isAddress(x402Recipient)) {
+      errors.push("X402_RECIPIENT_ADDRESS must be a valid nonzero EVM address.");
+    } else if (env.X402_RECIPIENT_ADDRESS && !isAddress(env.X402_RECIPIENT_ADDRESS)) {
       errors.push("X402_RECIPIENT_ADDRESS must be a valid nonzero EVM address.");
     }
     if (mode === "mainnet" && !env.X402_FACILITATOR_API_KEY?.trim()) {
