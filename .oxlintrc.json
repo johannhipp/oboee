@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "typescript", "oxc"],
+  "jsPlugins": ["outtrue"],
+  "ignorePatterns": [
+    ".next/**",
+    ".vinext/**",
+    ".cloudflare/**",
+    "dist/**",
+    "out/**",
+    "build/**",
+    "playwright-report/**",
+    "test-results/**",
+    "convex/_generated/**",
+    "next-env.d.ts"
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "eslint/no-dupe-keys": "error",
+    "eslint/no-unreachable": "error",
+    "eslint/no-unused-vars": "warn",
+    "typescript/no-duplicate-enum-values": "error",
+    "typescript/no-non-null-asserted-optional-chain": "error",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "warn",
+    "design-system/icon-button-label": [
+      "error",
+      { "components": ["button", "Button"] }
+    ]
+  }
+}
