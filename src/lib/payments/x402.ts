@@ -563,6 +563,7 @@ export const verifyAndSettleX402Payment = async (
     description: string;
     mimeType?: string;
     config?: X402Config | null;
+    expectedPrincipalUserId?: string;
     fetchImpl?: typeof fetch;
     nowMs?: number;
     requestId?: string;
@@ -630,6 +631,16 @@ export const verifyAndSettleX402Payment = async (
         "INVALID_CHALLENGE",
         "x402 principal binding token is invalid or expired.",
         402,
+      );
+    }
+    if (
+      input.expectedPrincipalUserId &&
+      verifiedPrincipal !== input.expectedPrincipalUserId.trim()
+    ) {
+      throw new HttpProblem(
+        "FORBIDDEN",
+        "x402 principal binding token does not match the authenticated session.",
+        403,
       );
     }
     principalUserId = verifiedPrincipal;

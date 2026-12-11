@@ -12,6 +12,23 @@ export class PaymentCredentialError extends Error {
   }
 }
 
+export const assertVerifiedPrincipalMatchesSession = (
+  credentialPrincipal: string | undefined,
+  expectedPrincipal: string | undefined,
+) => {
+  if (!expectedPrincipal) {
+    return credentialPrincipal;
+  }
+  const expected = expectedPrincipal.trim();
+  const actual = credentialPrincipal?.trim();
+  if (!expected || !actual || actual !== expected) {
+    throw new PaymentCredentialError(
+      "Paid credential principal did not match the authenticated session.",
+    );
+  }
+  return actual;
+};
+
 const MAX_UINT256 = (BigInt(1) << BigInt(256)) - BigInt(1);
 const MAX_SIGNED_TRANSACTION_LENGTH = 32_768;
 

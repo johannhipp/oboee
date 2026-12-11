@@ -4,7 +4,10 @@ import { Types as X402Types } from "mppx/x402";
 
 import type { PaymentProtocol } from "../../../shared/domain/status";
 import { HttpProblem } from "../api/http";
-import { readVerifiedPayment } from "../api/payment";
+import {
+  assertVerifiedPrincipalMatchesSession,
+  readVerifiedPayment,
+} from "../api/payment";
 import { readX402ServerConfiguration } from "../env/server";
 import { getMppxContextOptional, type MppStore } from "../mpp";
 import { logEvent } from "../observability/logger";
@@ -84,6 +87,7 @@ export const handlePaidRequest = async (input: {
   const protocol = detectIncomingPaymentProtocol(input.request.headers);
   const mppContext = getMppxContextOptional(realm, input.mppStore);
   const x402Config = readX402ServerConfiguration();
+  const expectedPrincipal = input.principalUserId ?? input.externalId;
 
   if (protocol === "x402") {
     if (!x402Config) {
@@ -99,6 +103,7 @@ export const handlePaidRequest = async (input: {
         resourceUrl: input.request.url,
         description: input.description,
         config: x402Config,
+        ...(expectedPrincipal ? { expectedPrincipalUserId: expectedPrincipal } : {}),
         fetchImpl: input.x402Fetch,
         ...(input.requestId ? { requestId: input.requestId } : {}),
       });
@@ -179,16 +184,16 @@ export const handlePaidRequest = async (input: {
           amountBaseUnits: payment.amountBaseUnits,
           durationMs: Date.now() - startedAt,
         });
+        const principalUserId = assertVerifiedPrincipalMatchesSession(
+          payment.principalUserId,
+          expectedPrincipal,
+        );
         return input.onVerified({
           amountBaseUnits: payment.amountBaseUnits,
           currencyAddress: payment.currencyAddress,
           challengeId: payment.challengeId,
           receiptReference: payment.receiptReference,
-          ...(payment.principalUserId
-            ? { principalUserId: payment.principalUserId }
-            : input.principalUserId
-              ? { principalUserId: input.principalUserId }
-              : {}),
+          ...(principalUserId ? { principalUserId } : {}),
           paymentProtocol: "mpp",
           network: mppNetwork.caip2,
         });
