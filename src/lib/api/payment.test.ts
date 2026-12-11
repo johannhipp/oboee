@@ -2,7 +2,11 @@ import { Challenge, Credential } from "mppx";
 import { keccak256 } from "viem";
 import { describe, expect, it } from "vitest";
 
-import { readVerifiedPayment } from "./payment";
+import {
+  assertVerifiedPrincipalMatchesSession,
+  PaymentCredentialError,
+  readVerifiedPayment,
+} from "./payment";
 
 const PATH_USD = "0x20c0000000000000000000000000000000000000";
 
@@ -116,5 +120,23 @@ describe("MPP verified payment credential parser", () => {
         }),
       ),
     ).toThrow("transaction was malformed");
+  });
+
+  it("enforces session principal matching and rejects missing or mismatched externalId", () => {
+    expect(assertVerifiedPrincipalMatchesSession("user-123", "user-123")).toBe(
+      "user-123",
+    );
+    expect(assertVerifiedPrincipalMatchesSession("  user-123 ", "user-123")).toBe(
+      "user-123",
+    );
+    expect(assertVerifiedPrincipalMatchesSession(undefined, undefined)).toBe(
+      undefined,
+    );
+    expect(() =>
+      assertVerifiedPrincipalMatchesSession("attacker-user", "user-123"),
+    ).toThrow(PaymentCredentialError);
+    expect(() =>
+      assertVerifiedPrincipalMatchesSession(undefined, "user-123"),
+    ).toThrow("did not match the authenticated session");
   });
 });

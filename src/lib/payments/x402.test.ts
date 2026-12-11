@@ -388,6 +388,29 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
       ),
     ).rejects.toThrow("binding token");
 
+    // Valid binding token belonging to another user conflicts with authenticated session (403) BEFORE facilitator.
+    const otherUserBinding = await createX402BindingToken({
+      principalUserId: "user-other",
+      resourcePath: "/api/rfs/123/fund",
+      amountBaseUnits: BigInt(3000),
+      network: "eip155:84532",
+      iat: NOW_MS,
+    });
+    await expect(
+      verifyAndSettleX402Payment(
+        await makeReq({}, { [X402_BINDING_HEADER]: otherUserBinding }),
+        {
+          amountBaseUnits: BigInt(3000),
+          resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+          description: "Fund RFS 123",
+          config: testnetConfig,
+          expectedPrincipalUserId: "user-session",
+          fetchImpl: failIfCalled as typeof fetch,
+          nowMs: NOW_MS,
+        },
+      ),
+    ).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
+
     expect(failIfCalled).not.toHaveBeenCalled();
 
     // Facilitator claiming settlement on Base mainnet while expecting Base Sepolia is rejected.
