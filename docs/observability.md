@@ -59,7 +59,7 @@ curl -i -X POST \
   "checks": {
     "convex": { "configured": true },
     "mpp": { "enabled": true, "configured": true, "network": "eip155:42431" },
-    "x402": { "configured": true, "network": "eip155:84532" }
+    "x402": { "enabled": true, "configured": true, "network": "eip155:84532" }
   }
 }
 ```
