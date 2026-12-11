@@ -174,17 +174,23 @@ const main = async () => {
   const accepts = Array.isArray(paymentRequired.accepts)
     ? paymentRequired.accepts
     : [];
-  const matching = accepts.find(
+  const matchingEntries = accepts.filter(
     (entry) =>
       entry &&
       entry.scheme === "exact" &&
       String(entry.network).toLowerCase() === profile.caip2,
   );
-  if (!matching) {
+  if (matchingEntries.length === 0) {
     throw new Error(
       `Refusing x402 challenge: no exact ${profile.caip2} option present.`,
     );
   }
+  if (matchingEntries.length > 1) {
+    throw new Error(
+      `Refusing x402 challenge: ambiguous ${profile.caip2} challenge contained ${matchingEntries.length} matching accept options.`,
+    );
+  }
+  const matching = matchingEntries[0];
 
   const asset = String(matching.asset ?? "").toLowerCase();
   const payTo = String(matching.payTo ?? "").toLowerCase();
@@ -271,7 +277,37 @@ const main = async () => {
     new ExactEvmScheme(signer),
   );
   const httpClient = new x402HTTPClient(coreClient);
-  const paymentPayload = await httpClient.createPaymentPayload(paymentRequired);
+  const pinnedPaymentRequired = {
+    ...paymentRequired,
+    accepts: [matching],
+  };
+  const paymentPayload = await httpClient.createPaymentPayload(
+    pinnedPaymentRequired,
+  );
+  if (
+    paymentPayload.accepted &&
+    (String(paymentPayload.accepted.payTo ?? "").toLowerCase() !==
+      expectedRecipient ||
+      String(paymentPayload.accepted.asset ?? "").toLowerCase() !==
+        profile.asset ||
+      String(paymentPayload.accepted.amount ?? "") !== rawAmount ||
+      String(paymentPayload.accepted.network ?? "").toLowerCase() !==
+        profile.caip2)
+  ) {
+    throw new Error(
+      "Refusing signed x402 payload: accepted terms drifted from verified challenge.",
+    );
+  }
+  if (
+    paymentPayload.payload?.authorization &&
+    (String(paymentPayload.payload.authorization.to ?? "").toLowerCase() !==
+      expectedRecipient ||
+      String(paymentPayload.payload.authorization.value ?? "") !== rawAmount)
+  ) {
+    throw new Error(
+      "Refusing signed x402 payload: EIP-3009 authorization drifted from verified challenge.",
+    );
+  }
   const signatureHeaders = httpClient.encodePaymentSignatureHeader(paymentPayload);
 
   const paidResponse = await fetch(url, {

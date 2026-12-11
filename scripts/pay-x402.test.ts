@@ -579,4 +579,144 @@ describe("guarded x402 payment CLI", () => {
       });
     }
   }, 15_000);
+
+  it("rejects ambiguous multi-accept challenges for the same network and pins single validated accept on signing", async () => {
+    const ambiguousHeader = Buffer.from(
+      JSON.stringify({
+        x402Version: 2,
+        resource: { url: "http://127.0.0.1/api/skills/1/content" },
+        accepts: [
+          {
+            scheme: "exact",
+            network: "eip155:84532",
+            amount: "1000",
+            asset: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+            payTo: ESCROW,
+            maxTimeoutSeconds: 300,
+          },
+          {
+            scheme: "exact",
+            network: "eip155:84532",
+            amount: "9000",
+            asset: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+            payTo: "0x2222222222222222222222222222222222222222",
+            maxTimeoutSeconds: 300,
+          },
+        ],
+      }),
+    ).toString("base64");
+
+    const ambiguousServer = await startMockServer(() => ({
+      status: 402,
+      headers: { "PAYMENT-REQUIRED": ambiguousHeader },
+      body: { status: "payment_required" },
+    }));
+
+    await expect(
+      execFileAsync(
+        "node",
+        [script, "--dry-run", "GET", `${ambiguousServer}/api/skills/1/content`],
+        {
+          env: {
+            ...process.env,
+            OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+          },
+        },
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("ambiguous eip155:84532 challenge"),
+    });
+
+    let seenSignatureHeader: string | undefined;
+    const multiNetworkHeader = Buffer.from(
+      JSON.stringify({
+        x402Version: 2,
+        resource: {
+          url: "http://127.0.0.1/api/skills/1/content",
+          description: "Purchase skill 1",
+          mimeType: "application/json",
+        },
+        accepts: [
+          {
+            scheme: "exact",
+            network: "eip155:1",
+            amount: "99999999",
+            asset: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+            payTo: "0x3333333333333333333333333333333333333333",
+            maxTimeoutSeconds: 300,
+          },
+          {
+            scheme: "exact",
+            network: "eip155:84532",
+            amount: "1000",
+            asset: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+            payTo: ESCROW,
+            maxTimeoutSeconds: 300,
+            extra: {
+              name: "USDC",
+              version: "2",
+              assetTransferMethod: "eip3009",
+            },
+          },
+        ],
+      }),
+    ).toString("base64");
+
+    const settlementHeader = Buffer.from(
+      JSON.stringify({
+        success: true,
+        transaction: `0x${"cd".repeat(32)}`,
+        network: "eip155:84532",
+      }),
+    ).toString("base64");
+
+    const pinnedServer = await startMockServer((req) => {
+      if (!req.headers["payment-signature"]) {
+        const headers: Record<string, string> = {
+          "PAYMENT-REQUIRED": multiNetworkHeader,
+        };
+        return {
+          status: 402,
+          headers,
+          body: { status: "payment_required" },
+        };
+      }
+      seenSignatureHeader = req.headers["payment-signature"];
+      const paidHeaders: Record<string, string> = {
+        "PAYMENT-RESPONSE": settlementHeader,
+      };
+      return {
+        status: 200,
+        headers: paidHeaders,
+        body: { status: "ok", resourceId: "skill-1" },
+      };
+    });
+
+    await execFileAsync(
+      "node",
+      [script, "GET", `${pinnedServer}/api/skills/1/content`],
+      {
+        env: {
+          ...process.env,
+          OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+          OBOE_ASSUME_YES: "true",
+          X402_PAYER_PRIVATE_KEY:
+            "0x1111111111111111111111111111111111111111111111111111111111111111",
+        },
+      },
+    );
+
+    expect(seenSignatureHeader).toBeTruthy();
+    const decoded = JSON.parse(
+      Buffer.from(seenSignatureHeader!, "base64").toString("utf8"),
+    ) as {
+      accepted: { payTo: string; amount: string; network: string };
+      payload: { authorization: { to: string; value: string } };
+    };
+    expect(decoded.accepted.payTo.toLowerCase()).toBe(ESCROW);
+    expect(decoded.accepted.amount).toBe("1000");
+    expect(decoded.accepted.network).toBe("eip155:84532");
+    expect(decoded.payload.authorization.to.toLowerCase()).toBe(ESCROW);
+    expect(decoded.payload.authorization.value).toBe("1000");
+  }, 15_000);
 });
