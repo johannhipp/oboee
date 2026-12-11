@@ -28,7 +28,7 @@ Everything you need to integrate, use, or operate Oboe — organized cleanly by 
 
 ### Track 3 — For Engineers & Operators
 - **[System Architecture](technical/architecture.md)** — Request path, Convex schema & scheduler, post-threshold race reconciliation, weighted quorum math, and multi-rail earnings ledger.
-- **[Security & Cryptography](technical/security-and-cryptography.md)** — Threat model, HMAC domains (`oboe-payment-v2`, `oboe-receipt-token-v1`, `oboe-x402-binding-v1`), EIP-3009 checks, replay indices, and mainnet isolation.
+- **[Security & Cryptography](technical/security-and-cryptography.md)** — Threat model, HMAC domains (`oboe-payment-v2`, `oboe-receipt-token-v2`, `oboe-x402-binding-v1`), EIP-3009 checks, replay indices, and mainnet isolation.
 - **[Observability & Operations](observability.md)** — Structured JSON logs, `X-Request-Id` tracing, `/api/health`, `cf o11y`, and Convex internal audit queries.
 - **[Cloudflare Deployment (`cf` CLI + `vinext`)](cloudflare-deployment.md)** — Build, preview, deploy, secrets management, and `oboe.sh` cutover without Wrangler.
 - **[Developer Setup (`docs/dev-setup.md`)](dev-setup.md)** — Local testnet setup, environment validation (`npm run env:check`), and mainnet readiness.
