@@ -25,6 +25,8 @@ export async function POST(
       nextState: result.nextState,
       durationMs: Date.now() - startedAt,
     });
-    return okWrite("rfs", result.rfsId, result.nextState);
+    return okWrite("rfs", result.rfsId, result.nextState, {
+      claimExpiresAt: result.claimExpiresAt,
+    });
   });
 }
