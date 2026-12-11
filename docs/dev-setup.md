@@ -104,6 +104,8 @@ Configure Convex production deployment:
 npx convex env set OBOE_NETWORK_MODE mainnet --prod
 npx convex env set OBOE_MAINNET_CONFIRMED true --prod
 npx convex env set SITE_URL https://oboe.sh --prod
+# Optional comma-separated additional HTTPS auth origins (localhost origins are dropped automatically in mainnet mode):
+npx convex env set OBOE_TRUSTED_ORIGINS https://www.oboe.sh --prod
 npx convex env set OBOE_SERVER_COMMAND_SECRET "<prod-secret>" --prod
 npx convex env set BETTER_AUTH_SECRET "<prod-secret>" --prod
 ```
