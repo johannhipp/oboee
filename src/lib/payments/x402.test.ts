@@ -522,4 +522,108 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
       );
     }
   });
+
+  it("rejects oversized PAYMENT-SIGNATURE headers, tampered accepted.extra metadata, and oversized signatures without calling facilitator", async () => {
+    const neverFetch = vi.fn(async () => new Response("unexpected", { status: 500 }));
+    const challenge = buildX402Challenge({
+      amountBaseUnits: BigInt(3000),
+      resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+      description: "Fund RFS 123",
+      config: testnetConfig,
+    })!;
+
+    // 1. Oversized header (> 16 KiB)
+    await expect(
+      verifyAndSettleX402Payment(
+        new Request("https://oboe.sh/api/rfs/123/fund", {
+          method: "POST",
+          headers: {
+            "PAYMENT-SIGNATURE": "A".repeat(16_385),
+          },
+        }),
+        {
+          amountBaseUnits: BigInt(3000),
+          resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+          description: "Fund RFS 123",
+          config: testnetConfig,
+          fetchImpl: neverFetch as typeof fetch,
+          nowMs: NOW_MS,
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: "INVALID_CHALLENGE",
+      message: expect.stringContaining("maximum allowed size"),
+    });
+
+    // 2. Tampered accepted.extra metadata
+    const signed = await signEip3009({ value: "3000" });
+    const badExtraHeader = Buffer.from(
+      JSON.stringify({
+        x402Version: 2,
+        accepted: {
+          ...challenge.requirements,
+          extra: {
+            name: "EvilToken",
+            version: "2",
+            assetTransferMethod: "eip3009",
+          },
+        },
+        payload: signed,
+      }),
+    ).toString("base64");
+
+    await expect(
+      verifyAndSettleX402Payment(
+        new Request("https://oboe.sh/api/rfs/123/fund", {
+          method: "POST",
+          headers: { "PAYMENT-SIGNATURE": badExtraHeader },
+        }),
+        {
+          amountBaseUnits: BigInt(3000),
+          resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+          description: "Fund RFS 123",
+          config: testnetConfig,
+          fetchImpl: neverFetch as typeof fetch,
+          nowMs: NOW_MS,
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: "INVALID_CHALLENGE",
+      message: expect.stringContaining("metadata mismatch"),
+    });
+
+    // 3. Oversized smart-wallet signature hex (> 4096 chars)
+    const oversizedSigHeader = Buffer.from(
+      JSON.stringify({
+        x402Version: 2,
+        accepted: challenge.requirements,
+        payload: {
+          authorization: signed.authorization,
+          signature: `0x${"ab".repeat(2050)}`,
+        },
+      }),
+    ).toString("base64");
+
+    await expect(
+      verifyAndSettleX402Payment(
+        new Request("https://oboe.sh/api/rfs/123/fund", {
+          method: "POST",
+          headers: { "PAYMENT-SIGNATURE": oversizedSigHeader },
+        }),
+        {
+          amountBaseUnits: BigInt(3000),
+          resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+          description: "Fund RFS 123",
+          config: testnetConfig,
+          fetchImpl: neverFetch as typeof fetch,
+          nowMs: NOW_MS,
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: "INVALID_CHALLENGE",
+      message: expect.stringContaining("valid hex signature"),
+    });
+
+    expect(neverFetch).not.toHaveBeenCalled();
+  });
 });
