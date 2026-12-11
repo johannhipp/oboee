@@ -43,6 +43,9 @@ const validateCommandFields = (command: PaymentServerCommand, now: number) => {
   if (command.principalUserId !== undefined && !command.principalUserId.trim()) {
     commandError("Payment command principal is invalid.");
   }
+  if (command.network !== undefined && !command.network.trim()) {
+    commandError("Payment command network is invalid.");
+  }
   if (command.nonce.length < 16 || command.nonce.length > 128) {
     commandError("Payment command nonce is invalid.");
   }

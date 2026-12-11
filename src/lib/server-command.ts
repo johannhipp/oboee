@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { PaymentProtocol } from "../../shared/domain/status";
 import {
   canonicalizePaymentServerCommand,
   type PaymentOperation,
@@ -23,6 +24,8 @@ type VerifiedPaymentFacts = {
   challengeId: string;
   receiptReference: string;
   principalUserId?: string;
+  paymentProtocol?: PaymentProtocol;
+  network?: string;
 };
 
 export const createSignedPaymentServerCommand = async (
@@ -39,6 +42,8 @@ export const createSignedPaymentServerCommand = async (
     ...(facts.principalUserId
       ? { principalUserId: facts.principalUserId.trim() }
       : {}),
+    ...(facts.paymentProtocol ? { paymentProtocol: facts.paymentProtocol } : {}),
+    ...(facts.network ? { network: facts.network.trim().toLowerCase() } : {}),
     issuedAt,
     expiresAt: issuedAt + COMMAND_TTL_MS,
     nonce: crypto.randomUUID(),

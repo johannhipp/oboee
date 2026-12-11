@@ -1,0 +1,114 @@
+import "server-only";
+
+import { getServerCommandSecret } from "../mpp";
+
+type ReceiptTokenPayload = {
+  v: 1;
+  skillId: string;
+  purchaseId: string;
+  receiptReference: string;
+  iat: number;
+};
+
+const toBase64Url = (bytes: Uint8Array) => {
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+
+const fromBase64Url = (value: string) => {
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((value.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+};
+
+const importReceiptKey = (usage: "sign" | "verify") =>
+  crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(`oboe-receipt-token-v1:${getServerCommandSecret()}`),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    [usage],
+  );
+
+export const createReceiptAccessToken = async (input: {
+  skillId: string;
+  purchaseId: string;
+  receiptReference: string;
+  iat?: number;
+}) => {
+  const payload: ReceiptTokenPayload = {
+    v: 1,
+    skillId: input.skillId,
+    purchaseId: input.purchaseId,
+    receiptReference: input.receiptReference,
+    iat: input.iat ?? Date.now(),
+  };
+  const encodedPayload = toBase64Url(
+    new TextEncoder().encode(JSON.stringify(payload)),
+  );
+  const key = await importReceiptKey("sign");
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(encodedPayload),
+  );
+  return `${encodedPayload}.${toBase64Url(new Uint8Array(signature))}`;
+};
+
+export const verifyReceiptAccessToken = async (
+  token: string,
+  expectedSkillId: string,
+): Promise<ReceiptTokenPayload | null> => {
+  const parts = token.trim().split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return null;
+  }
+
+  let signatureBytes: Uint8Array<ArrayBuffer>;
+  try {
+    const decodedSig = fromBase64Url(parts[1]);
+    signatureBytes = new Uint8Array(new ArrayBuffer(decodedSig.length));
+    signatureBytes.set(decodedSig);
+  } catch {
+    return null;
+  }
+
+  const key = await importReceiptKey("verify");
+  const valid = await crypto.subtle.verify(
+    "HMAC",
+    key,
+    signatureBytes,
+    new TextEncoder().encode(parts[0]),
+  );
+  if (!valid) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(
+      new TextDecoder().decode(fromBase64Url(parts[0])),
+    ) as Partial<ReceiptTokenPayload>;
+    if (
+      parsed.v !== 1 ||
+      typeof parsed.skillId !== "string" ||
+      parsed.skillId !== expectedSkillId ||
+      typeof parsed.purchaseId !== "string" ||
+      !parsed.purchaseId ||
+      typeof parsed.receiptReference !== "string" ||
+      !parsed.receiptReference ||
+      typeof parsed.iat !== "number"
+    ) {
+      return null;
+    }
+    return parsed as ReceiptTokenPayload;
+  } catch {
+    return null;
+  }
+};

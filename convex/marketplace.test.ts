@@ -73,4 +73,63 @@ describe("marketplace read model", () => {
     });
     expect(search.items[0]).not.toHaveProperty("contentMarkdown");
   });
+
+  it("supports multi-word relevance ranking, sorting modes, and excludes cancelled listings", async () => {
+    const t = convexTest({ schema, modules });
+    await t.run(async (ctx) => {
+      const base = {
+        authorUserId: "author",
+        description: "Security playbook",
+        scope: "Bounded scope",
+        tags: ["security"],
+        minimumContributionBaseUnits: BigInt(1),
+        fundingTokenAddress: TOKEN,
+      };
+      await ctx.db.insert("rfs", {
+        ...base,
+        title: "Cancelled listing",
+        fundingThresholdBaseUnits: BigInt(9_000),
+        currentAmountBaseUnits: BigInt(0),
+        status: "cancelled",
+      });
+      await ctx.db.insert("rfs", {
+        ...base,
+        title: "Small bounty nearly funded",
+        fundingThresholdBaseUnits: BigInt(100),
+        currentAmountBaseUnits: BigInt(90),
+        backerCount: 5,
+        status: "open",
+      });
+      await ctx.db.insert("rfs", {
+        ...base,
+        title: "Large bounty HTTP2 NGINX",
+        fundingThresholdBaseUnits: BigInt(9_000),
+        currentAmountBaseUnits: BigInt(1_000),
+        backerCount: 1,
+        status: "open",
+      });
+    });
+
+    const all = await t.query(anyApi.marketplace.list, {});
+    expect(all.items.map((item: { title: string }) => item.title)).not.toContain(
+      "Cancelled listing",
+    );
+
+    const byBounty = await t.query(anyApi.marketplace.list, { sort: "bounty" });
+    expect(byBounty.items[0].title).toBe("Large bounty HTTP2 NGINX");
+
+    const nearlyFunded = await t.query(anyApi.marketplace.list, {
+      sort: "nearly_funded",
+    });
+    expect(nearlyFunded.items[0].title).toBe("Small bounty nearly funded");
+
+    const popular = await t.query(anyApi.marketplace.list, { sort: "popular" });
+    expect(popular.items[0].title).toBe("Small bounty nearly funded");
+
+    const multiWord = await t.query(anyApi.marketplace.list, {
+      q: "nginx http2",
+    });
+    expect(multiWord.items).toHaveLength(1);
+    expect(multiWord.items[0].title).toBe("Large bounty HTTP2 NGINX");
+  });
 });

@@ -45,10 +45,17 @@ export const API_REQUEST_EXAMPLES = {
       "purchasePriceBaseUnits",
     ],
     body: {
-      contentMarkdown: "# Skill",
-      summary: "Public summary",
+      contentMarkdown:
+        "# Hardening Playbook\n\n## Detection\n1. Inspect edge headers\n2. Verify origin parity\n3. Apply rollback checks",
+      summary: "Structured security mitigation playbook for edge desync.",
       tags: ["security"],
       purchasePriceBaseUnits: "5000",
+    },
+  },
+  reviewRfs: {
+    requiredFields: ["decision"],
+    body: {
+      decision: "approve",
     },
   },
 } satisfies Partial<Record<ApiOperationId, RequestExample>>;
@@ -60,3 +67,81 @@ export const AGENT_OPERATION_IDS = [
   "fundRfs",
   "readSkillContent",
 ] as const satisfies readonly ApiOperationId[];
+
+const toOpenApiPath = (path: string) => path.replace(/\[([^\]]+)\]/g, "{$1}");
+
+export const buildOpenApiSpec = (origin: string) => {
+  const paths: Record<string, Record<string, unknown>> = {};
+
+  for (const route of API_ROUTE_CONTRACT) {
+    if (route.path.includes("[...all]")) {
+      continue;
+    }
+    const openApiPath = toOpenApiPath(route.path);
+    const method = route.method.toLowerCase();
+    const pathParams = Array.from(route.path.matchAll(/\[([^\]]+)\]/g)).map(
+      (match) => ({
+        name: match[1],
+        in: "path",
+        required: true,
+        schema: { type: "string" },
+      }),
+    );
+
+    const example =
+      route.operationId in API_REQUEST_EXAMPLES
+        ? API_REQUEST_EXAMPLES[
+            route.operationId as keyof typeof API_REQUEST_EXAMPLES
+          ]
+        : undefined;
+
+    paths[openApiPath] ??= {};
+    paths[openApiPath][method] = {
+      operationId: route.operationId,
+      summary: route.description,
+      ...(pathParams.length > 0 ? { parameters: pathParams } : {}),
+      ...(example
+        ? {
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  example: example.body,
+                },
+              },
+            },
+          }
+        : {}),
+      ...(route.payment !== "none"
+        ? {
+            "x-payment-protocols": ["mpp", "x402"],
+            responses: {
+              "200": { description: "Verified result" },
+              "402": {
+                description:
+                  "Payment required (returns WWW-Authenticate for MPP and PAYMENT-REQUIRED for x402)",
+              },
+              "409": { description: "Lifecycle, idempotency, or refund-due conflict" },
+            },
+          }
+        : {
+            responses: {
+              "200": { description: "OK" },
+              "201": { description: "Created" },
+            },
+          }),
+    };
+  }
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "Oboe Marketplace API",
+      version: "1.0.0",
+      description:
+        "Crowdfunded agent skills marketplace supporting MPP and x402 HTTP 402 payments.",
+    },
+    servers: [{ url: origin }],
+    paths,
+  };
+};

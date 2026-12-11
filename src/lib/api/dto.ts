@@ -11,6 +11,12 @@ const rfsDto = (rfs: RfsDetail["rfs"]) => ({
   createdAt: rfs._creationTime,
   authorUserId: rfs.authorUserId,
   claimantUserId: rfs.claimantUserId ?? null,
+  claimedAt: rfs.claimedAt ?? null,
+  claimExpiresAt: rfs.claimExpiresAt ?? null,
+  claimLeaseMs: rfs.claimLeaseMs ?? null,
+  reviewWindowMs: rfs.reviewWindowMs ?? null,
+  reviewEndsAt: rfs.reviewEndsAt ?? null,
+  backerCount: rfs.backerCount ?? 0,
   title: rfs.title,
   description: rfs.description,
   scope: rfs.scope,
@@ -35,8 +41,12 @@ const actionDto = (action: SkillDetail["availableActions"][number]) => {
         ...action,
         purchasePriceBaseUnits: action.purchasePriceBaseUnits.toString(),
       };
+    case "cancel":
     case "claim":
+    case "unclaim":
     case "submit":
+    case "review":
+    case "finalize":
     case "read":
       return action;
     default:
@@ -66,9 +76,13 @@ export const toSkillDetailDto = (detail: SkillDetail) => ({
         rfsId: detail.skill.rfsId,
         authorUserId: detail.skill.authorUserId,
         summary: detail.skill.summary,
+        contentSha256: detail.skill.contentSha256 ?? null,
         tags: detail.skill.tags,
         purchasePriceBaseUnits:
           detail.skill.purchasePriceBaseUnits.toString(),
+        purchaseCount: detail.skill.purchaseCount ?? 0,
+        submittedAt: detail.skill.submittedAt ?? null,
+        publishedAt: detail.skill.publishedAt ?? null,
         status: detail.skill.status,
         createdAt: detail.skill._creationTime,
       }
@@ -99,6 +113,9 @@ export const toMarketplacePageDto = (page: MarketplacePage) => ({
           minimumContributionBaseUnits:
             item.minimumContributionBaseUnits.toString(),
           currentAmountBaseUnits: item.currentAmountBaseUnits.toString(),
+          backerCount: item.backerCount,
+          claimExpiresAt: item.claimExpiresAt ?? null,
+          reviewEndsAt: item.reviewEndsAt ?? null,
         }
       : {
           kind: item.kind,
@@ -117,6 +134,7 @@ export const toMarketplacePageDto = (page: MarketplacePage) => ({
           createdAt: item.createdAt,
           currencyAddress: item.currencyAddress,
           purchasePriceBaseUnits: item.purchasePriceBaseUnits.toString(),
+          purchaseCount: item.purchaseCount,
         },
   ),
   nextCursor: page.nextCursor,

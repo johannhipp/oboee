@@ -9,6 +9,12 @@ import { HttpProblem } from "./http";
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
+export type MarketplaceSortOption =
+  | "recent"
+  | "bounty"
+  | "nearly_funded"
+  | "popular";
+
 export const readJsonObject = async (request: Request) => {
   let value: unknown;
   try {
@@ -38,6 +44,35 @@ const requiredString = (
   const value = object[field];
   if (typeof value !== "string") {
     throw new HttpProblem("INVALID_ARGUMENT", message, 400);
+  }
+  return value;
+};
+
+const optionalString = (object: Record<string, unknown>, field: string) => {
+  const value = object[field];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new HttpProblem("INVALID_ARGUMENT", `${field} must be a string.`, 400);
+  }
+  return value;
+};
+
+const optionalNonNegativeInteger = (
+  object: Record<string, unknown>,
+  field: string,
+) => {
+  const value = object[field];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new HttpProblem(
+      "INVALID_ARGUMENT",
+      `${field} must be a non-negative safe integer.`,
+      400,
+    );
   }
   return value;
 };
@@ -79,6 +114,8 @@ const requiredPositiveBaseUnits = (
 
 export const parseCreateRfsRequest = async (request: Request) => {
   const body = await readJsonObject(request);
+  const claimLeaseMs = optionalNonNegativeInteger(body, "claimLeaseMs");
+  const reviewWindowMs = optionalNonNegativeInteger(body, "reviewWindowMs");
   return {
     title: requiredString(body, "title"),
     description: requiredString(body, "description"),
@@ -92,6 +129,8 @@ export const parseCreateRfsRequest = async (request: Request) => {
       body,
       "minimumContributionBaseUnits",
     ),
+    ...(claimLeaseMs !== undefined ? { claimLeaseMs } : {}),
+    ...(reviewWindowMs !== undefined ? { reviewWindowMs } : {}),
   };
 };
 
@@ -105,6 +144,27 @@ export const parseSubmitSkillRequest = async (request: Request) => {
       body,
       "purchasePriceBaseUnits",
     ),
+  };
+};
+
+export const parseReviewRequest = async (request: Request) => {
+  const body = await readJsonObject(request);
+  const decision = requiredString(
+    body,
+    "decision",
+    'decision must be "approve" or "reject".',
+  );
+  if (decision !== "approve" && decision !== "reject") {
+    throw new HttpProblem(
+      "INVALID_ARGUMENT",
+      'decision must be "approve" or "reject".',
+      400,
+    );
+  }
+  const reason = optionalString(body, "reason");
+  return {
+    decision: decision as "approve" | "reject",
+    ...(reason !== undefined ? { reason } : {}),
   };
 };
 
@@ -138,14 +198,36 @@ export const readTagParams = (searchParams: URLSearchParams) => {
   return tags.length > 0 ? tags : undefined;
 };
 
-const readStatus = (value: string | null): RfsStatus | undefined => {
+const readStatus = (
+  value: string | null,
+): Exclude<RfsStatus, "cancelled"> | undefined => {
   if (value === null) {
     return undefined;
   }
-  if (value === "open" || value === "funded" || value === "published") {
+  if (
+    value === "open" ||
+    value === "funded" ||
+    value === "in_review" ||
+    value === "published"
+  ) {
     return value;
   }
   throw new HttpProblem("INVALID_STATUS", "status filter is invalid.", 400);
+};
+
+const readSort = (value: string | null): MarketplaceSortOption | undefined => {
+  if (value === null) {
+    return undefined;
+  }
+  if (
+    value === "recent" ||
+    value === "bounty" ||
+    value === "nearly_funded" ||
+    value === "popular"
+  ) {
+    return value;
+  }
+  throw new HttpProblem("INVALID_SORT", "sort parameter is invalid.", 400);
 };
 
 export const parseMarketplaceQuery = (url: string) => {
@@ -167,6 +249,7 @@ export const parseMarketplaceQuery = (url: string) => {
     q: searchParams.get("q") ?? undefined,
     authorId: searchParams.get("authorId") ?? undefined,
     tags: readTagParams(searchParams),
+    sort: readSort(searchParams.get("sort")),
     cursor: searchParams.get("cursor") ?? undefined,
     limit,
   };

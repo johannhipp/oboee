@@ -98,7 +98,7 @@ const insertRfs = async (
   overrides: Partial<{
     currentAmountBaseUnits: bigint;
     fundingThresholdBaseUnits: bigint;
-    status: "open" | "funded" | "published";
+    status: "open" | "funded" | "in_review" | "published" | "cancelled";
   }> = {},
 ) =>
   await t.run(async (ctx) =>
@@ -438,5 +438,75 @@ describe("payment recording", () => {
       operation: "purchase",
       contentMarkdown: "# Paid result",
     });
+  });
+
+  it("reconciles concurrent post-threshold funding on funded RFS and records refund obligations after close", async () => {
+    const t = convexTest({ schema, modules });
+    const fundedRfsId = await insertRfs(t, {
+      currentAmountBaseUnits: BigInt(100),
+      fundingThresholdBaseUnits: BigInt(100),
+      status: "funded",
+    });
+
+    const postThreshold = await recordPayment(t, {
+      operation: "fund",
+      resourceId: fundedRfsId,
+      amountBaseUnits: BigInt(25),
+      currencyAddress: TOKEN,
+      challengeId: "challenge-post-threshold",
+      receiptReference: "0xpost-threshold",
+      principalUserId: "late-backer",
+    });
+    expect(postThreshold).toMatchObject({
+      operation: "fund",
+      outcome: "accepted_post_threshold",
+      rfsNextState: "funded",
+    });
+    const fundedRfs = await t.run((ctx) => ctx.db.get(fundedRfsId));
+    expect(fundedRfs?.currentAmountBaseUnits).toBe(BigInt(125));
+
+    const publishedRfsId = await insertRfs(t, {
+      currentAmountBaseUnits: BigInt(100),
+      fundingThresholdBaseUnits: BigInt(100),
+      status: "published",
+    });
+    const refundDue = await recordPayment(t, {
+      operation: "fund",
+      resourceId: publishedRfsId,
+      amountBaseUnits: BigInt(25),
+      currencyAddress: TOKEN,
+      challengeId: "challenge-late-published",
+      receiptReference: "0xlate-published",
+    });
+    expect(refundDue).toMatchObject({
+      operation: "fund",
+      outcome: "refund_due",
+      rfsNextState: "published",
+    });
+    const obligations = await t.run((ctx) =>
+      ctx.db.query("refundObligations").collect(),
+    );
+    expect(obligations).toHaveLength(1);
+    expect(obligations[0]).toMatchObject({
+      challengeId: "challenge-late-published",
+      amountBaseUnits: BigInt(25),
+      status: "pending",
+    });
+  });
+
+  it("rejects contributions with mismatched currency when no multi-rail protocol is specified", async () => {
+    const t = convexTest({ schema, modules });
+    const rfsId = await insertRfs(t);
+
+    await expect(
+      recordPayment(t, {
+        operation: "fund",
+        resourceId: rfsId,
+        amountBaseUnits: BigInt(10),
+        currencyAddress: "0x1111111111111111111111111111111111111111",
+        challengeId: "challenge-bad-currency",
+        receiptReference: "0xbad-currency",
+      }),
+    ).rejects.toThrow("INVALID_CURRENCY");
   });
 });
