@@ -16,6 +16,16 @@ export default defineConfig({
     compatibilityFlags: ["nodejs_compat"],
     observability: {
       enabled: true,
+      logs: {
+        enabled: true,
+        invocationLogs: true,
+        persist: true,
+      },
+      traces: {
+        enabled: true,
+        headSamplingRate: 0.1,
+        persist: true,
+      },
     },
     assets: {
       htmlHandling: "none",

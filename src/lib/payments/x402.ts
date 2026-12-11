@@ -663,6 +663,13 @@ export const verifyAndSettleX402Payment = async (
   }
 
   const parsed = parseX402SignatureHeader(request, challenge.requirements);
+  if (parsed.isLegacyV1 && config.mode === "mainnet") {
+    throw new HttpProblem(
+      "INVALID_CHALLENGE",
+      "Legacy x402 v1 (X-PAYMENT) is disabled in mainnet mode; use PAYMENT-SIGNATURE (x402 v2).",
+      402,
+    );
+  }
   assertPayloadMatchesRequirements(
     parsed,
     challenge.requirements,

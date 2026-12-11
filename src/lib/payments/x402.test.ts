@@ -789,4 +789,88 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
 
     expect(neverFetch).not.toHaveBeenCalled();
   });
+
+  it("rejects legacy x402 v1 (X-PAYMENT) headers when running in mainnet mode", async () => {
+    const mainnetConfig = {
+      mode: "mainnet" as const,
+      chainId: 8453,
+      network: "eip155:8453" as const,
+      asset: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" as const,
+      recipient: ESCROW,
+      facilitatorUrl: "https://facilitator.test",
+      facilitatorApiKey: "test-key",
+      tokenName: "USD Coin",
+      tokenVersion: "2",
+    };
+
+    const validBefore = String(NOW_SEC + 300);
+    const signature = await PAYER_ACCOUNT.signTypedData({
+      domain: {
+        name: mainnetConfig.tokenName,
+        version: mainnetConfig.tokenVersion,
+        chainId: mainnetConfig.chainId,
+        verifyingContract: mainnetConfig.asset,
+      },
+      types: {
+        TransferWithAuthorization: [
+          { name: "from", type: "address" },
+          { name: "to", type: "address" },
+          { name: "value", type: "uint256" },
+          { name: "validAfter", type: "uint256" },
+          { name: "validBefore", type: "uint256" },
+          { name: "nonce", type: "bytes32" },
+        ],
+      },
+      primaryType: "TransferWithAuthorization",
+      message: {
+        from: PAYER,
+        to: ESCROW,
+        value: BigInt(5000),
+        validAfter: BigInt(0),
+        validBefore: BigInt(validBefore),
+        nonce: NONCE_1,
+      },
+    });
+
+    const legacyV1MainnetHeader = Buffer.from(
+      JSON.stringify({
+        x402Version: 1,
+        scheme: "exact",
+        network: "base",
+        payload: {
+          authorization: {
+            from: PAYER,
+            to: ESCROW,
+            value: "5000",
+            validAfter: "0",
+            validBefore,
+            nonce: NONCE_1,
+          },
+          signature,
+        },
+      }),
+    ).toString("base64");
+
+    const neverFetch = vi.fn(async () => new Response("unexpected"));
+    await expect(
+      verifyAndSettleX402Payment(
+        new Request("https://oboe.sh/api/skills/2/content", {
+          headers: { "X-PAYMENT": legacyV1MainnetHeader },
+        }),
+        {
+          amountBaseUnits: BigInt(5000),
+          resourceUrl: "https://oboe.sh/api/skills/2/content",
+          description: "Purchase skill 2",
+          config: mainnetConfig,
+          fetchImpl: neverFetch as typeof fetch,
+          nowMs: NOW_MS,
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: "INVALID_CHALLENGE",
+      status: 402,
+      message: expect.stringContaining("disabled in mainnet mode"),
+    });
+    expect(neverFetch).not.toHaveBeenCalled();
+  });
 });
