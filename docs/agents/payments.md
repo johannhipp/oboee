@@ -80,7 +80,7 @@ curl --fail-with-body \
   https://oboe.sh/api/skills/<skill-id>/content
 ```
 
-The server verifies the HMAC signature (`oboe-receipt-token-v2`), checks `skillId`, `network`, `iat <= now + 60s`, and the mandatory **30-day `exp` lifetime**, and verifies `(purchaseId, receiptReference, network)` directly against Convex (`purchases.verifyReceiptAccess`). Paid and write responses return `X-Request-Id` alongside `Cache-Control: private, no-store`.
+The server verifies the HMAC signature (`oboe-receipt-token-v2`), checks `skillId`, `network`, `iat <= now + 60s`, and the mandatory **30-day `exp` lifetime**, and verifies both the signed token and `(purchaseId, receiptReference, network)` independently inside Convex (`purchases.verifyReceiptAccess`) before returning paid Markdown. Paid and write responses return `X-Request-Id` alongside `Cache-Control: private, no-store`.
 
 ## Recipes
 
