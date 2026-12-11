@@ -4,6 +4,7 @@ import {
   readActiveFundingTokenAddress,
   readAuthServerConfiguration,
   readMaxPaymentBaseUnits,
+  readMppServerConfiguration,
 } from "./server";
 
 describe("auth server configuration", () => {
@@ -60,6 +61,31 @@ describe("auth server configuration", () => {
     vi.stubEnv("X402_ENABLED", "false");
     expect(() => readActiveFundingTokenAddress()).toThrow(
       "No payment currency is configured",
+    );
+  });
+
+  it("rejects low-entropy placeholder secrets while accepting high-entropy secrets", () => {
+    vi.stubEnv("OBOE_NETWORK_MODE", "testnet");
+    vi.stubEnv("MPP_NETWORK", "tempo-moderato");
+    vi.stubEnv(
+      "MPP_RECIPIENT_ESCROW_ADDRESS",
+      "0x1111111111111111111111111111111111111111",
+    );
+    vi.stubEnv(
+      "MPP_FUNDING_TOKEN_ADDRESS",
+      "0x20c0000000000000000000000000000000000000",
+    );
+    vi.stubEnv(
+      "OBOE_SERVER_COMMAND_SECRET",
+      "abcdef0123456789abcdef0123456789",
+    );
+    vi.stubEnv("MPP_SECRET_KEY", "a".repeat(64));
+
+    expect(() => readMppServerConfiguration()).toThrow("high-entropy secret");
+
+    vi.stubEnv("MPP_SECRET_KEY", "0123456789abcdef0123456789abcdef");
+    expect(readMppServerConfiguration().secretKey).toBe(
+      "0123456789abcdef0123456789abcdef",
     );
   });
 });

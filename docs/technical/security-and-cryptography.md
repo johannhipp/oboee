@@ -30,7 +30,7 @@ flowchart LR
 
 ## Cryptographic Domains & Keys
 
-All server-issued tokens use Web Crypto (`crypto.subtle`) HMAC-SHA256 with distinct domain-separation prefixes derived from `OBOE_SERVER_COMMAND_SECRET` (minimum 32 characters):
+All server-issued tokens use Web Crypto (`crypto.subtle`) HMAC-SHA256 with distinct domain-separation prefixes derived from `OBOE_SERVER_COMMAND_SECRET` (high-entropy secret of at least 32 characters and at least 8 distinct characters enforced by `shared/domain/secrets.ts` across Next.js/Worker, Convex, and `scripts/env-check.mjs`):
 
 | Purpose | Domain Prefix | Lifetime & Verified Claims | Source |
 |---|---|---|---|
@@ -63,7 +63,7 @@ Every accepted payment and `refundObligation` writes a normalized row into `paym
 
 ### 4. Server Command, MPP Cross-Check & Principal Integrity (`serverCommand.ts`, `gateway.ts`, `paymentBoundary.ts`)
 
-- `handlePaidRequest` cross-checks verified MPP credential `amountBaseUnits` and `currencyAddress` against the active route charge and configured Tempo asset before calling `onVerified` (`402 PAYMENT_MISMATCH`), and when `MPP_ENABLE_FEE_PAYER=true` restricts fee sponsorship via `allowedFeeTokens` + bounded `sponsorBudget` (`maxInFlightReservations: 10`, `maxInFlightTotalFee: 100000000000000000`).
+- `handlePaidRequest` cross-checks verified MPP credential `amountBaseUnits` and `currencyAddress` against the active route charge and configured Tempo asset before calling `onVerified` (`402 PAYMENT_MISMATCH`), enforces `assertVerifiedPrincipalMatchesSession` so an authenticated Better Auth session fails closed (`402 INVALID_CHALLENGE`) if the MPP credential omits or mismatches `externalId`, and when `MPP_ENABLE_FEE_PAYER=true` restricts fee sponsorship via `allowedFeeTokens` + bounded `sponsorBudget` (`maxInFlightReservations: 10`, `maxInFlightTotalFee: 100000000000000000`). On x402, `verifyAndSettleX402Payment` rejects any `oboeBinding` principal mismatching the authenticated session with `403 FORBIDDEN` before calling any remote facilitator endpoint.
 - `verifyPaymentServerCommand` + `claimPaymentServerCommandNonce` accept `oboe-payment-v2` commands exclusively, record consumed one-time nonces in `paymentCommandNonces` (`409 COMMAND_REPLAY` on duplicate envelope replay within the expiry window), require valid CAIP-2 chain ID syntax (`/^eip155:[1-9]\d*$/`), ensure `mpp` uses Tempo chains and `x402` uses Base chains, and reject any command whose `(currencyAddress, network, paymentProtocol)` fails `isAllowedCurrencyForMode` for the active `OBOE_NETWORK_MODE`.
 - `resolveVerifiedPaymentPrincipal` rejects if a browser Better Auth session (`authenticatedUser._id`) conflicts with `command.principalUserId` (`403 FORBIDDEN`), ensuring a signed-in caller cannot credit or probe another user's ID.
 

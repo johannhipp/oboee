@@ -5,6 +5,7 @@ import {
   MAX_CONVEX_INT64,
   type NetworkMode,
 } from "../../shared/domain/networks";
+import { isStrongSecret } from "../../shared/domain/secrets";
 
 const configurationError = (message: string): never => {
   throw new ConvexError({ code: "CONFIGURATION_ERROR", message });
@@ -60,10 +61,11 @@ export const getMaxPaymentBaseUnitsForEnv = (mode: NetworkMode): bigint => {
 
 export const getServerCommandSecret = () => {
   const value = process.env.OBOE_SERVER_COMMAND_SECRET?.trim();
-  if (!value || value.length < 32) {
+  if (!isStrongSecret(value)) {
     throw new ConvexError({
       code: "PAYMENT_UNAVAILABLE",
-      message: "Signed payment ingress is not configured.",
+      message:
+        "Signed payment ingress requires a high-entropy secret of at least 32 characters.",
     });
   }
   return value;
