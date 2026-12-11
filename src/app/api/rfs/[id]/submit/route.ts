@@ -1,6 +1,6 @@
 import { api } from "../../../../../../convex/_generated/api";
 import { fetchAuthMutation } from "@/lib/auth-server";
-import { getActiveMaxPaymentBaseUnits } from "@/lib/mpp";
+import { readMaxPaymentBaseUnits } from "@/lib/env/server";
 import { isPaymentBaseUnitsWithinCap } from "@/lib/tempo";
 import {
   okWrite,
@@ -19,7 +19,7 @@ export async function POST(
     const startedAt = Date.now();
     await requireAuthenticatedRoute();
     const body = await parseSubmitSkillRequest(request);
-    const maxBaseUnits = getActiveMaxPaymentBaseUnits();
+    const maxBaseUnits = readMaxPaymentBaseUnits();
     if (!isPaymentBaseUnitsWithinCap(body.purchasePriceBaseUnits, maxBaseUnits)) {
       return problem(
         "INVALID_ARGUMENT",

@@ -7,7 +7,7 @@ import {
   verifyReceiptAccessToken,
 } from "@/lib/api/receipt-token";
 import { getToken } from "@/lib/auth-server";
-import { getActiveMaxPaymentBaseUnits } from "@/lib/mpp";
+import { readMaxPaymentBaseUnits } from "@/lib/env/server";
 import { getMppStore } from "@/lib/mpp-store";
 import {
   getOrCreateRequestId,
@@ -108,7 +108,7 @@ export async function GET(
       );
     }
 
-    const maxBaseUnits = getActiveMaxPaymentBaseUnits();
+    const maxBaseUnits = readMaxPaymentBaseUnits();
     if (!isPaymentBaseUnitsWithinCap(access.skill.purchasePriceBaseUnits, maxBaseUnits)) {
       return withRequestId(
         problem(

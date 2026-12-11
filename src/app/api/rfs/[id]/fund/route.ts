@@ -4,7 +4,7 @@ import { api } from "../../../../../../convex/_generated/api";
 import { okWrite, problem, responseFromError } from "@/lib/api/http";
 import { parseFundRequest } from "@/lib/api/parsers";
 import { getToken } from "@/lib/auth-server";
-import { getActiveMaxPaymentBaseUnits } from "@/lib/mpp";
+import { readMaxPaymentBaseUnits } from "@/lib/env/server";
 import { getMppStore } from "@/lib/mpp-store";
 import {
   getOrCreateRequestId,
@@ -43,7 +43,7 @@ export async function POST(
   const requestId = getOrCreateRequestId(request);
   try {
     const body = await parseFundRequest(request.clone());
-    const maxBaseUnits = getActiveMaxPaymentBaseUnits();
+    const maxBaseUnits = readMaxPaymentBaseUnits();
     if (!isPaymentBaseUnitsWithinCap(body.amountBaseUnits, maxBaseUnits)) {
       return withRequestId(
         problem(

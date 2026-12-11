@@ -1,9 +1,9 @@
 import { api } from "../../../../convex/_generated/api";
 import { fetchAuthMutation } from "@/lib/auth-server";
 import {
-  getActiveMaxPaymentBaseUnits,
-  getMppFundingTokenAddress,
-} from "@/lib/mpp";
+  readActiveFundingTokenAddress,
+  readMaxPaymentBaseUnits,
+} from "@/lib/env/server";
 import { isPaymentBaseUnitsWithinCap } from "@/lib/tempo";
 
 import {
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     const startedAt = Date.now();
     await requireAuthenticatedRoute();
     const body = await parseCreateRfsRequest(request);
-    const maxBaseUnits = getActiveMaxPaymentBaseUnits();
+    const maxBaseUnits = readMaxPaymentBaseUnits();
     if (!isPaymentBaseUnitsWithinCap(body.minimumContributionBaseUnits, maxBaseUnits)) {
       return problem(
         "INVALID_MINIMUM_CONTRIBUTION",
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
       tags: body.tags,
       fundingThresholdBaseUnits: body.fundingThresholdBaseUnits,
       minimumContributionBaseUnits: body.minimumContributionBaseUnits,
-      fundingTokenAddress: getMppFundingTokenAddress(),
+      fundingTokenAddress: readActiveFundingTokenAddress(),
       ...(body.claimLeaseMs !== undefined
         ? { claimLeaseMs: body.claimLeaseMs }
         : {}),

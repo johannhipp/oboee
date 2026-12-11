@@ -260,3 +260,15 @@ export const readX402ServerConfiguration = () => {
     tokenVersion: profile.x402.tokenVersion,
   };
 };
+
+export const readActiveFundingTokenAddress = () => {
+  const mppConfig = readMppServerConfigurationOptional();
+  if (mppConfig) {
+    return mppConfig.currency;
+  }
+  const x402Config = readX402ServerConfiguration();
+  if (x402Config) {
+    return x402Config.asset;
+  }
+  return configurationError("No payment currency is configured.");
+};
