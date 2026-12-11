@@ -432,6 +432,51 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
       ),
     ).rejects.toThrow("expired");
 
+    // Authorization exceeding maxTimeoutSeconds + 30s clock skew is rejected BEFORE hitting facilitator.
+    for (const excessiveValidBefore of [
+      String(NOW_SEC + 24 * 60 * 60),
+      String(NOW_SEC + 331),
+    ]) {
+      await expect(
+        verifyAndSettleX402Payment(
+          await makeReq({ validBefore: excessiveValidBefore }),
+          {
+            amountBaseUnits: BigInt(3000),
+            resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+            description: "Fund RFS 123",
+            config: testnetConfig,
+            fetchImpl: failIfCalled as typeof fetch,
+            nowMs: NOW_MS,
+          },
+        ),
+      ).rejects.toThrow("maximum payment timeout");
+    }
+
+    // Valid authorization within 30s clock-skew tolerance passes through to facilitator.
+    const skewAllowedFetch = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith("/verify")) {
+        return Response.json({ isValid: true, payer: PAYER });
+      }
+      return Response.json({
+        success: true,
+        transaction: TX_HASH_1,
+        network: "eip155:84532",
+        payer: PAYER,
+      });
+    });
+    const skewOk = await verifyAndSettleX402Payment(
+      await makeReq({ validBefore: String(NOW_SEC + 320) }),
+      {
+        amountBaseUnits: BigInt(3000),
+        resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+        description: "Fund RFS 123",
+        config: testnetConfig,
+        fetchImpl: skewAllowedFetch as typeof fetch,
+        nowMs: NOW_MS,
+      },
+    );
+    expect(skewOk.receiptReference).toBe(TX_HASH_1);
+
     // Malformed signature rejected BEFORE hitting facilitator.
     await expect(
       verifyAndSettleX402Payment(await makeReq({ signature: "not-hex" }), {

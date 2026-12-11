@@ -100,7 +100,8 @@ export const handlePaidRequest = async (input: {
   const startedAt = Date.now();
   const requestUrl = new URL(input.request.url);
   const realm = requestUrl.hostname;
-  const routeScope = `${input.request.method.toUpperCase()} ${requestUrl.pathname}`;
+  const routePathWithQuery = `${requestUrl.pathname}${requestUrl.search}`;
+  const routeScope = `${input.request.method.toUpperCase()} ${routePathWithQuery}`;
   const protocol = detectIncomingPaymentProtocol(input.request.headers);
   const x402Config = readX402ServerConfiguration();
   const expectedPrincipal = input.principalUserId ?? input.externalId;
@@ -278,7 +279,7 @@ export const handlePaidRequest = async (input: {
   if (x402Config && input.externalId) {
     principalBindingToken = await createX402BindingToken({
       principalUserId: input.externalId,
-      resourcePath: requestUrl.pathname,
+      resourcePath: routePathWithQuery,
       amountBaseUnits: input.amountBaseUnits,
       network: x402Config.network,
     });
