@@ -48,4 +48,33 @@ describe("env-check validator", () => {
     );
     expect(validMainnet.errors).toEqual([]);
   });
+
+  it("supports x402-only configuration when MPP_ENABLED=false and refuses disabling both rails", () => {
+    const x402Only = validateOboeEnv(
+      {
+        NEXT_PUBLIC_CONVEX_URL: "https://example.convex.cloud",
+        NEXT_PUBLIC_CONVEX_SITE_URL: "https://example.convex.site",
+        OBOE_SERVER_COMMAND_SECRET: "abcdef0123456789abcdef0123456789",
+        MPP_ENABLED: "false",
+        X402_RECIPIENT_ADDRESS: "0x1111111111111111111111111111111111111111",
+        X402_NETWORK: "eip155:84532",
+      },
+      "testnet",
+    );
+    expect(x402Only.errors).toEqual([]);
+
+    const bothDisabled = validateOboeEnv(
+      {
+        NEXT_PUBLIC_CONVEX_URL: "https://example.convex.cloud",
+        NEXT_PUBLIC_CONVEX_SITE_URL: "https://example.convex.site",
+        OBOE_SERVER_COMMAND_SECRET: "abcdef0123456789abcdef0123456789",
+        MPP_ENABLED: "false",
+        X402_ENABLED: "false",
+      },
+      "testnet",
+    );
+    expect(bothDisabled.errors).toContain(
+      "At least one payment rail (MPP or x402) must be enabled.",
+    );
+  });
 });

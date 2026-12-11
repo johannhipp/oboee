@@ -11,9 +11,36 @@ const expectNoSeriousAccessibilityIssues = async (page: Page) => {
   expect(serious, JSON.stringify(serious, null, 2)).toEqual([])
 }
 
-test("public catalog is usable and never exposes paid content", async ({ page, request }) => {
+test("public discovery, health probe, and catalog never expose paid content", async ({ page, request }) => {
   const runtimeErrors: Error[] = []
   page.on("pageerror", (error) => runtimeErrors.push(error))
+
+  const health = await request.get("/api/health", {
+    headers: { "X-Request-Id": "e2e-health-1" },
+  })
+  expect(health.status()).toBe(200)
+  expect(health.headers()["x-request-id"]).toBe("e2e-health-1")
+
+  const manifestRes = await request.get("/.well-known/oboe-agent.json")
+  expect(manifestRes.ok()).toBe(true)
+  const manifest = (await manifestRes.json()) as {
+    paymentProtocols?: Array<{ protocol: string }>
+  }
+  expect(manifest.paymentProtocols?.map((p) => p.protocol)).toEqual(["mpp", "x402"])
+
+  const openApiRes = await request.get("/api/openapi.json")
+  expect(openApiRes.ok()).toBe(true)
+  const openApi = (await openApiRes.json()) as {
+    "x-service-info"?: unknown
+    paths?: Record<string, Record<string, Record<string, unknown>>>
+  }
+  expect(openApi["x-service-info"]).toBeDefined()
+  expect(openApi.paths?.["/api/rfs/{id}/fund"]?.post?.["x-payment-info"]).toBeDefined()
+
+  const llms = await request.get("/llms.txt")
+  expect(llms.ok()).toBe(true)
+  const skillGuide = await request.get("/SKILL.md")
+  expect(skillGuide.ok()).toBe(true)
 
   const response = await request.get("/api/skills")
   expect(response.ok()).toBe(true)
@@ -120,6 +147,14 @@ test("signed-in user can save a wallet, create an RFS, and prepare a bound testn
   })
   await copyPaymentCommand.focus()
   await expect(copyPaymentCommand).toBeFocused()
+  const x402Command = page.getByLabel("x402 payment command")
+  if ((await x402Command.count()) > 0) {
+    await expect(x402Command).toContainText("scripts/pay-x402.mjs")
+    await expect(x402Command).toContainText("--binding")
+    await expect(
+      page.getByRole("button", { name: "Copy x402 payment command" }),
+    ).toBeVisible()
+  }
 
   await expectNoSeriousAccessibilityIssues(page)
 
