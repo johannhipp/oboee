@@ -184,30 +184,61 @@ export const getDashboard = query({
       sumUnsettledTestnetEarningsBaseUnits(earningRows);
     const unsettledEarningsByAsset = aggregateEarningsByAsset(earningRows);
 
-    const contributionRows = await Promise.all(
-      contributions.map(async (contribution) => {
-        const rfs = await ctx.db.get(contribution.rfsId);
-        return {
-          id: contribution._id,
-          rfsId: contribution.rfsId,
-          rfsTitle: rfs?.title ?? "Unknown RFS",
-          amountBaseUnits: contribution.amountBaseUnits,
-        };
-      }),
+    const uniqueContributionRfsIds = Array.from(
+      new Set(contributions.map((contribution) => contribution.rfsId)),
+    );
+    const uniquePurchaseSkillIds = Array.from(
+      new Set(purchases.map((purchase) => purchase.skillId)),
     );
 
-    const purchaseRows = await Promise.all(
-      purchases.map(async (purchase) => {
-        const skill = await ctx.db.get(purchase.skillId);
-        const rfs = skill ? await ctx.db.get(skill.rfsId) : null;
-        return {
-          id: purchase._id,
-          skillId: purchase.skillId,
-          skillTitle: rfs?.title ?? skill?.summary ?? "Unknown Skill",
-          amountBaseUnits: purchase.amountBaseUnits,
-        };
-      }),
+    const [contributionRfsDocs, purchaseSkillDocs] = await Promise.all([
+      Promise.all(uniqueContributionRfsIds.map((id) => ctx.db.get(id))),
+      Promise.all(uniquePurchaseSkillIds.map((id) => ctx.db.get(id))),
+    ]);
+
+    const rfsById = new Map(
+      uniqueContributionRfsIds.map((id, index) => [id, contributionRfsDocs[index]]),
     );
+    const skillById = new Map(
+      uniquePurchaseSkillIds.map((id, index) => [id, purchaseSkillDocs[index]]),
+    );
+
+    const missingPurchaseRfsIds = Array.from(
+      new Set(
+        purchaseSkillDocs
+          .map((skill) => skill?.rfsId)
+          .filter(
+            (rfsId): rfsId is NonNullable<typeof rfsId> =>
+              rfsId !== undefined && !rfsById.has(rfsId),
+          ),
+      ),
+    );
+    if (missingPurchaseRfsIds.length > 0) {
+      const missingRfsDocs = await Promise.all(
+        missingPurchaseRfsIds.map((id) => ctx.db.get(id)),
+      );
+      for (const [index, id] of missingPurchaseRfsIds.entries()) {
+        rfsById.set(id, missingRfsDocs[index]);
+      }
+    }
+
+    const contributionRows = contributions.map((contribution) => ({
+      id: contribution._id,
+      rfsId: contribution.rfsId,
+      rfsTitle: rfsById.get(contribution.rfsId)?.title ?? "Unknown RFS",
+      amountBaseUnits: contribution.amountBaseUnits,
+    }));
+
+    const purchaseRows = purchases.map((purchase) => {
+      const skill = skillById.get(purchase.skillId) ?? null;
+      const rfs = skill ? (rfsById.get(skill.rfsId) ?? null) : null;
+      return {
+        id: purchase._id,
+        skillId: purchase.skillId,
+        skillTitle: rfs?.title ?? skill?.summary ?? "Unknown Skill",
+        amountBaseUnits: purchase.amountBaseUnits,
+      };
+    });
 
     return {
       user: {
