@@ -59,6 +59,13 @@ export default defineSchema({
     .index("by_receiptReference", ["receiptReference"])
     .index("by_type_resource", ["type", "resourceId"]),
 
+  paymentCommandNonces: defineTable({
+    nonce: v.string(),
+    expiresAt: v.number(),
+  })
+    .index("by_nonce", ["nonce"])
+    .index("by_expiresAt", ["expiresAt"]),
+
   reviewDecisions: defineTable(reviewDecisionFields)
     .index("by_rfs", ["rfsId"])
     .index("by_skill", ["skillId"])

@@ -56,8 +56,15 @@ const createMppx = (
         store,
         getClient: () => client,
         ...(configuration.feePayerPrivateKey
-          ? { feePayer: privateKeyToAccount(configuration.feePayerPrivateKey) }
-          : {}),
+          ? {
+              feePayer: privateKeyToAccount(configuration.feePayerPrivateKey),
+              allowedFeeTokens: [configuration.currency],
+              sponsorBudget: {
+                maxInFlightReservations: 10,
+                maxInFlightTotalFee: BigInt("100000000000000000"),
+              },
+            }
+          : { sponsorBudget: false }),
       }),
     ],
   });

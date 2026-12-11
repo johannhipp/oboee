@@ -92,6 +92,25 @@ describe("MPP testnet configuration", () => {
     expect(() => getMppx()).toThrow("MPP_FEE_PAYER_PRIVATE_KEY");
   });
 
+  it("bounds fee sponsorship to the active token when enabled", async () => {
+    configureTestnet();
+    process.env.MPP_ENABLE_FEE_PAYER = "true";
+    process.env.MPP_FEE_PAYER_PRIVATE_KEY = `0x${"11".repeat(32)}`;
+
+    const { getMppx, TEMPO_MODERATO_CHAIN_ID } = await import("./mpp");
+    const mppx = getMppx();
+    const handler = mppPayment(mppx.charge, { amount: "0.001" }, () =>
+      Response.json({ status: "ok" }),
+    );
+    const response = await handler(new Request("http://localhost/api/paid"));
+
+    expect(response.status).toBe(402);
+    expect(Challenge.fromResponse(response).request.methodDetails).toMatchObject({
+      feePayer: true,
+      chainId: TEMPO_MODERATO_CHAIN_ID,
+    });
+  });
+
   it("fails closed when server-to-Convex payment recording is not configured", async () => {
     configureTestnet();
     delete process.env.OBOE_SERVER_COMMAND_SECRET;

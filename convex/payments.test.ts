@@ -78,6 +78,8 @@ type PaymentTestArgs = {
   nonce?: string;
 };
 
+let testNonceCounter = 0;
+
 const createTestEnvelope = async (args: PaymentTestArgs) => {
   const issuedAt = args.issuedAt ?? Date.now();
   const command: TestPaymentCommand = {
@@ -92,7 +94,7 @@ const createTestEnvelope = async (args: PaymentTestArgs) => {
     network: args.network ?? "eip155:42431",
     issuedAt,
     expiresAt: args.expiresAt ?? issuedAt + 30_000,
-    nonce: args.nonce ?? `nonce-${args.challengeId}`,
+    nonce: args.nonce ?? `nonce-${++testNonceCounter}-${args.challengeId}`,
   };
   return { command, signature: await signTestCommand(command) };
 };
@@ -184,6 +186,40 @@ describe("payment recording", () => {
     expect(state.rfs?.status).toBe("funded");
     expect(state.contributions).toHaveLength(1);
     expect(state.events).toHaveLength(1);
+  });
+
+  it("rejects replay of an already-consumed signed command nonce while allowing fresh idempotent retries", async () => {
+    const t = convexTest({ schema, modules });
+    const rfsId = await insertRfs(t);
+    const oneTimeEnvelope = await createTestEnvelope({
+      operation: "fund",
+      resourceId: rfsId,
+      amountBaseUnits: BigInt(10),
+      currencyAddress: TOKEN,
+      challengeId: "challenge-one-time-nonce",
+      receiptReference: "0xone-time-nonce",
+    });
+    const firstOneTime = await t.mutation(
+      anyApi.paymentIngress.record,
+      oneTimeEnvelope,
+    );
+    await expect(
+      t.mutation(anyApi.paymentIngress.record, oneTimeEnvelope),
+    ).rejects.toThrow("COMMAND_REPLAY");
+    await expect(
+      recordPayment(t, {
+        operation: "fund",
+        resourceId: rfsId,
+        amountBaseUnits: BigInt(10),
+        currencyAddress: TOKEN,
+        challengeId: "challenge-one-time-nonce",
+        receiptReference: "0xone-time-nonce",
+      }),
+    ).resolves.toEqual(firstOneTime);
+    const nonceRows = await t.run((ctx) =>
+      ctx.db.query("paymentCommandNonces").collect(),
+    );
+    expect(nonceRows).toHaveLength(2);
   });
 
   it("rejects a reused contribution challenge with changed payment facts", async () => {

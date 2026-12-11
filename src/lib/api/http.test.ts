@@ -53,6 +53,7 @@ describe("HTTP envelopes", () => {
     ["NOT_FOUND", 404],
     ["FORBIDDEN", 403],
     ["INVALID_STATE", 409],
+    ["COMMAND_REPLAY", 409],
     ["INVALID_AMOUNT", 400],
   ])("maps %s to HTTP %i", async (code, status) => {
     const response = responseFromError(
