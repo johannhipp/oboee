@@ -1,3 +1,4 @@
+import { Challenge } from "mppx";
 import { Mppx, Store } from "mppx/server/core";
 import { charge as tempoCharge } from "mppx/tempo/server";
 import { createClient, http } from "viem";
@@ -163,5 +164,9 @@ export const getMppFundingTokenAddress = () => {
 };
 
 export const getActiveMaxPaymentBaseUnits = () => readMaxPaymentBaseUnits();
+
+export const serializeMppChallenge = (
+  challenge: Parameters<typeof Challenge.serialize>[0],
+) => Challenge.serialize(challenge);
 
 export const getActiveNetworkMode = () => readNetworkMode();
