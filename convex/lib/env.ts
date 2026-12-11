@@ -23,6 +23,43 @@ export const getConvexSiteUrl = () => {
   }
 };
 
+export const getTrustedAuthOrigins = (): string[] => {
+  const mode = getNetworkMode();
+  const origins = new Set<string>();
+  const siteUrl = getConvexSiteUrl();
+  if (siteUrl) {
+    origins.add(new URL(siteUrl).origin);
+  }
+  const rawCustom = process.env.OBOE_TRUSTED_ORIGINS?.trim();
+  if (rawCustom) {
+    for (const entry of rawCustom.split(",")) {
+      const trimmed = entry.trim();
+      if (!trimmed) {
+        continue;
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        return configurationError(
+          "OBOE_TRUSTED_ORIGINS entries must be valid URLs.",
+        );
+      }
+      if (mode === "mainnet" && parsed.protocol !== "https:") {
+        return configurationError(
+          "OBOE_TRUSTED_ORIGINS entries must use https in mainnet mode.",
+        );
+      }
+      origins.add(parsed.origin);
+    }
+  }
+  if (mode === "testnet") {
+    origins.add("http://localhost:3000");
+    origins.add("http://127.0.0.1:3000");
+  }
+  return Array.from(origins);
+};
+
 export const getNetworkMode = (): NetworkMode => {
   const raw = process.env.OBOE_NETWORK_MODE?.trim().toLowerCase();
   if (!raw || raw === "testnet") {

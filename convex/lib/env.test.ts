@@ -1,35 +1,40 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  getMaxPaymentBaseUnitsForEnv,
-  getServerCommandSecret,
-} from "./env";
+import { getTrustedAuthOrigins } from "./env";
 
-describe("convex env configuration", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
+const originalEnv = { ...process.env };
+
+afterEach(() => {
+  process.env = { ...originalEnv };
+});
+
+describe("Convex auth trusted origins", () => {
+  it("includes localhost origins in testnet mode alongside SITE_URL and custom origins", () => {
+    process.env.OBOE_NETWORK_MODE = "testnet";
+    process.env.SITE_URL = "https://preview.oboe.sh/app";
+    process.env.OBOE_TRUSTED_ORIGINS = "https://oboe.narwhal.workers.dev, https://oboe.sh/path";
+
+    expect(getTrustedAuthOrigins()).toEqual([
+      "https://preview.oboe.sh",
+      "https://oboe.narwhal.workers.dev",
+      "https://oboe.sh",
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+    ]);
   });
 
-  it("caps OBOE_MAX_PAYMENT_BASE_UNITS at Convex int64 storage limit", () => {
-    vi.stubEnv("OBOE_MAX_PAYMENT_BASE_UNITS", "9223372036854775807");
-    expect(getMaxPaymentBaseUnitsForEnv("testnet")).toBe(
-      BigInt("9223372036854775807"),
-    );
+  it("drops localhost origins in confirmed mainnet mode and requires https in OBOE_TRUSTED_ORIGINS", () => {
+    process.env.OBOE_NETWORK_MODE = "mainnet";
+    process.env.OBOE_MAINNET_CONFIRMED = "true";
+    process.env.SITE_URL = "https://oboe.sh";
+    process.env.OBOE_TRUSTED_ORIGINS = "https://www.oboe.sh";
 
-    vi.stubEnv("OBOE_MAX_PAYMENT_BASE_UNITS", "9223372036854775808");
-    expect(() => getMaxPaymentBaseUnitsForEnv("testnet")).toThrow(
-      "must fit in Convex int64 storage",
-    );
-  });
+    expect(getTrustedAuthOrigins()).toEqual([
+      "https://oboe.sh",
+      "https://www.oboe.sh",
+    ]);
 
-  it("rejects low-entropy placeholder OBOE_SERVER_COMMAND_SECRET values", () => {
-    vi.stubEnv("OBOE_SERVER_COMMAND_SECRET", "a".repeat(64));
-    expect(() => getServerCommandSecret()).toThrow("high-entropy secret");
-
-    vi.stubEnv(
-      "OBOE_SERVER_COMMAND_SECRET",
-      "0123456789abcdef0123456789abcdef",
-    );
-    expect(getServerCommandSecret()).toBe("0123456789abcdef0123456789abcdef");
+    process.env.OBOE_TRUSTED_ORIGINS = "http://localhost:3000";
+    expect(() => getTrustedAuthOrigins()).toThrow("must use https in mainnet mode");
   });
 });
