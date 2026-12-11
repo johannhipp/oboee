@@ -515,4 +515,26 @@ describe("guarded x402 payment CLI", () => {
       ),
     });
   }, 15_000);
+
+  it("rejects non-positive or malformed OBOE_MAX_PAYMENT_BASE_UNITS before issuing requests", async () => {
+    for (const invalidCap of ["0", "-10", "10.5", "not-a-number"]) {
+      await expect(
+        execFileAsync(
+          "node",
+          [script, "--dry-run", "GET", "http://127.0.0.1:9999/api/skills/1/content"],
+          {
+            env: {
+              ...process.env,
+              OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+              OBOE_MAX_PAYMENT_BASE_UNITS: invalidCap,
+            },
+          },
+        ),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining(
+          "OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer",
+        ),
+      });
+    }
+  }, 15_000);
 });

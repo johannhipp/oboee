@@ -126,9 +126,17 @@ const main = async () => {
   }
 
   const profile = NETWORK_PROFILES[networkMode];
-  const maxAmount = process.env.OBOE_MAX_PAYMENT_BASE_UNITS?.trim()
-    ? BigInt(process.env.OBOE_MAX_PAYMENT_BASE_UNITS.trim())
-    : profile.defaultMaxAmount;
+  const rawMaxAmount = process.env.OBOE_MAX_PAYMENT_BASE_UNITS?.trim();
+  if (
+    rawMaxAmount !== undefined &&
+    rawMaxAmount !== "" &&
+    !/^[1-9]\d*$/.test(rawMaxAmount)
+  ) {
+    throw new Error(
+      "OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer.",
+    );
+  }
+  const maxAmount = rawMaxAmount ? BigInt(rawMaxAmount) : profile.defaultMaxAmount;
 
   const init = {
     method,
@@ -178,7 +186,13 @@ const main = async () => {
 
   const asset = String(matching.asset ?? "").toLowerCase();
   const payTo = String(matching.payTo ?? "").toLowerCase();
-  const amount = BigInt(String(matching.amount ?? "0"));
+  const rawAmount = String(matching.amount ?? "");
+  if (!/^[1-9]\d*$/.test(rawAmount)) {
+    throw new Error(
+      `Refusing x402 challenge amount "${rawAmount}": must be a positive integer.`,
+    );
+  }
+  const amount = BigInt(rawAmount);
 
   if (asset !== profile.asset) {
     throw new Error(`Refusing asset ${asset}; expected ${profile.asset}.`);
