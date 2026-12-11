@@ -4,14 +4,19 @@ import { readAuthServerConfiguration } from "./env/server";
 type AuthServer = ReturnType<typeof convexBetterAuthNextJs>;
 
 let authServer: AuthServer | null = null;
+let authServerKey: string | null = null;
 
 const getAuthServer = () => {
   const { convexUrl, convexSiteUrl } = readAuthServerConfiguration();
+  const nextKey = `${convexUrl}|${convexSiteUrl}`;
 
-  authServer ??= convexBetterAuthNextJs({
-    convexUrl,
-    convexSiteUrl,
-  });
+  if (!authServer || authServerKey !== nextKey) {
+    authServer = convexBetterAuthNextJs({
+      convexUrl,
+      convexSiteUrl,
+    });
+    authServerKey = nextKey;
+  }
 
   return authServer;
 };
