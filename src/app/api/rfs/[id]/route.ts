@@ -11,6 +11,8 @@ export async function GET(
   return withApiRequestId(request, async () => {
     const { id } = await context.params;
     const result = await fetchQuery(api.rfs.getPublic, { rfsId: id });
-    return ok(toRfsDetailDto(result));
+    return ok(toRfsDetailDto(result), 200, {
+      "Cache-Control": "no-store",
+    });
   });
 }

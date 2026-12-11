@@ -159,6 +159,22 @@ export const applyContributionPayment = async (
     throw new ConvexError({ code: "NOT_FOUND", message: "RFS not found." });
   }
 
+  const networkMode = getNetworkMode();
+  if (
+    !isAllowedCurrencyForMode(
+      currencyAddress,
+      network,
+      args.paymentProtocol,
+      networkMode,
+    ) ||
+    (!args.paymentProtocol && currencyAddress !== rfs.fundingTokenAddress)
+  ) {
+    throw new ConvexError({
+      code: "INVALID_CURRENCY",
+      message: `Contribution currency is not valid for ${networkMode} mode.`,
+    });
+  }
+
   // If a verified on-chain payment arrived after funding closed for submission/publication/cancellation,
   // or would overflow Convex int64 storage, never lose the settled funds: persist a durable refund obligation.
   const nextTotalBaseUnits = rfs.currentAmountBaseUnits + args.amountBaseUnits;
@@ -206,21 +222,6 @@ export const applyContributionPayment = async (
       message: "Contribution amount is below the minimum contribution.",
     });
   }
-  const networkMode = getNetworkMode();
-  if (
-    !isAllowedCurrencyForMode(
-      currencyAddress,
-      network,
-      args.paymentProtocol,
-      networkMode,
-    ) ||
-    (!args.paymentProtocol && currencyAddress !== rfs.fundingTokenAddress)
-  ) {
-    throw new ConvexError({
-      code: "INVALID_CURRENCY",
-      message: `Contribution currency is not valid for ${networkMode} mode.`,
-    });
-  }
 
   const wasAlreadyFunded = rfs.status === "funded";
   const eventStatus = wasAlreadyFunded ? "accepted_post_threshold" : "accepted";
@@ -255,7 +256,7 @@ export const applyContributionPayment = async (
         .query("contributions")
         .withIndex("by_rfs", (q) => q.eq("rfsId", rfs._id))
         .collect()
-    ).length - 1;
+    ).filter((row) => row.status === "accepted").length - 1;
 
   await ctx.db.patch(rfs._id, {
     currentAmountBaseUnits,

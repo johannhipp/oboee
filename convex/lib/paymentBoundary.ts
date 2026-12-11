@@ -29,14 +29,20 @@ export const assertPaymentEventCompatible = (
     return;
   }
 
+  const existingReceipt = existing.receiptReference.trim().toLowerCase();
+  const expectedReceipt = expected.receiptReference.trim().toLowerCase();
+  const existingNetwork = existing.network?.trim().toLowerCase();
+  const expectedNetwork = expected.network?.trim().toLowerCase();
+
   if (
     existing.type !== expected.type ||
     existing.resourceId !== expected.resourceId ||
     existing.challengeId !== expected.challengeId ||
-    existing.receiptReference !== expected.receiptReference ||
+    existingReceipt !== expectedReceipt ||
     existing.amountBaseUnits !== expected.amountBaseUnits ||
-    existing.currencyAddress !== expected.currencyAddress ||
-    (expected.network !== undefined && existing.network !== expected.network) ||
+    existing.currencyAddress.trim().toLowerCase() !==
+      expected.currencyAddress.trim().toLowerCase() ||
+    (expectedNetwork !== undefined && existingNetwork !== expectedNetwork) ||
     (expected.paymentProtocol !== undefined &&
       existing.paymentProtocol !== expected.paymentProtocol) ||
     existing.status !== expected.status
@@ -58,6 +64,7 @@ export const assertNoReceiptReplay = async (
   },
 ) => {
   const normalizedReceipt = params.receiptReference.trim().toLowerCase();
+  const normalizedNetwork = params.network?.trim().toLowerCase() || undefined;
   const normalizedRows = await ctx.db
     .query("paymentEvents")
     .withIndex("by_receiptReference", (query) =>
@@ -79,10 +86,11 @@ export const assertNoReceiptReplay = async (
     if (existing.challengeId === params.challengeId) {
       continue;
     }
+    const existingNetwork = existing.network?.trim().toLowerCase() || undefined;
     if (
-      !existing.network ||
-      !params.network ||
-      existing.network === params.network
+      !existingNetwork ||
+      !normalizedNetwork ||
+      existingNetwork === normalizedNetwork
     ) {
       throw idempotencyConflict();
     }
