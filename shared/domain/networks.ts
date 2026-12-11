@@ -1,5 +1,7 @@
 export type NetworkMode = "testnet" | "mainnet";
 
+export const MAX_CONVEX_INT64 = (BigInt(1) << BigInt(63)) - BigInt(1);
+
 export const TEMPO_MODERATO_CHAIN_ID = 42_431;
 export const TEMPO_MODERATO_CAIP2 = "eip155:42431" as const;
 export const TEMPO_MODERATO_PATH_USD =

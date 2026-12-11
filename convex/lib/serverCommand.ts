@@ -5,10 +5,12 @@ import type { MutationCtx } from "../_generated/server";
 import {
   BASE_MAINNET_CAIP2,
   BASE_SEPOLIA_CAIP2,
+  MAX_CONVEX_INT64,
   TEMPO_MAINNET_CAIP2,
   TEMPO_MODERATO_CAIP2,
   isAllowedCurrencyForMode,
 } from "../../shared/domain/networks";
+import { normalizeEvmAddress } from "../../shared/domain/strings";
 import {
   canonicalizePaymentServerCommand,
   type PaymentServerCommand,
@@ -43,22 +45,34 @@ const hexToBytes = (value: string) => {
 };
 
 const validateCommandFields = (command: PaymentServerCommand, now: number) => {
-  if (!command.resourceId.trim()) {
+  if (!command.resourceId.trim() || command.resourceId.length > 128) {
     commandError("Payment command resource is missing.");
   }
-  if (!POSITIVE_INTEGER_PATTERN.test(command.amountBaseUnits)) {
+  if (
+    command.amountBaseUnits.length > 19 ||
+    !POSITIVE_INTEGER_PATTERN.test(command.amountBaseUnits) ||
+    BigInt(command.amountBaseUnits) > MAX_CONVEX_INT64
+  ) {
     commandError("Payment command amount must be positive base units.");
   }
-  if (!command.currencyAddress.trim()) {
+  if (!normalizeEvmAddress(command.currencyAddress)) {
     commandError("Payment command currency is missing.");
   }
-  if (!command.challengeId.trim() || !command.receiptReference.trim()) {
+  if (
+    !command.challengeId.trim() ||
+    command.challengeId.length > 512 ||
+    !command.receiptReference.trim() ||
+    command.receiptReference.length > 256
+  ) {
     commandError("Payment command receipt facts are incomplete.");
   }
-  if (command.principalUserId !== undefined && !command.principalUserId.trim()) {
+  if (
+    command.principalUserId !== undefined &&
+    (!command.principalUserId.trim() || command.principalUserId.length > 256)
+  ) {
     commandError("Payment command principal is invalid.");
   }
-  if (!command.network.trim()) {
+  if (!command.network.trim() || command.network.length > 32) {
     commandError("Payment command network is invalid.");
   }
   if (!CAIP2_EVM_PATTERN.test(command.network.trim())) {

@@ -1,7 +1,10 @@
 import { ConvexError } from "convex/values";
 
 import type { MutationCtx } from "./_generated/server";
-import { isAllowedCurrencyForMode } from "../shared/domain/networks";
+import {
+  isAllowedCurrencyForMode,
+  MAX_CONVEX_INT64,
+} from "../shared/domain/networks";
 import type { PaymentProtocol } from "../shared/domain/status";
 import { getNetworkMode } from "./lib/env";
 import {
@@ -54,19 +57,27 @@ export const applyContributionPayment = async (
     ...(network ? { network } : {}),
   });
 
-  const existingPaymentEvent = await ctx.db
-    .query("paymentEvents")
-    .withIndex("by_challengeId", (query) =>
-      query.eq("challengeId", args.challengeId),
-    )
-    .unique();
-
-  const existingChallenge = await ctx.db
-    .query("contributions")
-    .withIndex("by_challengeId", (query) =>
-      query.eq("challengeId", args.challengeId),
-    )
-    .unique();
+  const [existingPaymentEvent, existingChallenge, existingRefund] =
+    await Promise.all([
+      ctx.db
+        .query("paymentEvents")
+        .withIndex("by_challengeId", (query) =>
+          query.eq("challengeId", args.challengeId),
+        )
+        .unique(),
+      ctx.db
+        .query("contributions")
+        .withIndex("by_challengeId", (query) =>
+          query.eq("challengeId", args.challengeId),
+        )
+        .unique(),
+      ctx.db
+        .query("refundObligations")
+        .withIndex("by_challengeId", (query) =>
+          query.eq("challengeId", args.challengeId),
+        )
+        .unique(),
+    ]);
   if (existingChallenge) {
     const isExactRetry =
       existingChallenge.rfsId === rfsId &&
@@ -119,12 +130,6 @@ export const applyContributionPayment = async (
     };
   }
 
-  const existingRefund = await ctx.db
-    .query("refundObligations")
-    .withIndex("by_challengeId", (query) =>
-      query.eq("challengeId", args.challengeId),
-    )
-    .unique();
   if (existingRefund) {
     assertPaymentEventCompatible(existingPaymentEvent, {
       type: "fund",
@@ -155,8 +160,12 @@ export const applyContributionPayment = async (
   }
 
   // If a verified on-chain payment arrived after funding closed for submission/publication/cancellation,
-  // never lose the settled funds: persist a durable refund obligation for reconciliation.
-  if (!canAcceptPostThresholdFunding(rfs.status)) {
+  // or would overflow Convex int64 storage, never lose the settled funds: persist a durable refund obligation.
+  const nextTotalBaseUnits = rfs.currentAmountBaseUnits + args.amountBaseUnits;
+  if (
+    !canAcceptPostThresholdFunding(rfs.status) ||
+    nextTotalBaseUnits > MAX_CONVEX_INT64
+  ) {
     const paymentEventId = await ctx.db.insert("paymentEvents", {
       type: "fund",
       resourceId: rfsId,
@@ -177,7 +186,10 @@ export const applyContributionPayment = async (
       currencyAddress,
       ...(network ? { network } : {}),
       ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
-      reason: `Payment settled while RFS was in state "${rfs.status}".`,
+      reason:
+        nextTotalBaseUnits > MAX_CONVEX_INT64
+          ? "RFS funding total exceeded int64 storage limit."
+          : `Payment settled while RFS was in state "${rfs.status}".`,
       status: "pending",
       createdAt: Date.now(),
     });
@@ -227,7 +239,7 @@ export const applyContributionPayment = async (
     status: "accepted",
   });
 
-  const currentAmountBaseUnits = rfs.currentAmountBaseUnits + args.amountBaseUnits;
+  const currentAmountBaseUnits = nextTotalBaseUnits;
   const rfsNextState = wasAlreadyFunded
     ? ("funded" as const)
     : fundingStateAfterContribution(
