@@ -57,7 +57,11 @@ describe("earnings", () => {
     };
     const first = await t.run((ctx) => recordEarning(ctx, input));
     const retry = await t.run((ctx) => recordEarning(ctx, input));
-    const rows = await t.run((ctx) => ctx.db.query("earningEntries").collect());
+    const { rows, summaries, summaryStates } = await t.run(async (ctx) => ({
+      rows: await ctx.db.query("earningEntries").collect(),
+      summaries: await ctx.db.query("earningSummaries").collect(),
+      summaryStates: await ctx.db.query("earningSummaryStates").collect(),
+    }));
 
     expect(retry).toBe(first);
     expect(rows).toHaveLength(1);
@@ -67,6 +71,74 @@ describe("earnings", () => {
       grossAmountBaseUnits: BigInt(500),
       platformFeeBaseUnits: BigInt(5),
       netAmountBaseUnits: BigInt(495),
+    });
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      researcherUserId: "author",
+      currencyAddress: TOKEN,
+      grossAmountBaseUnits: BigInt(500),
+      platformFeeBaseUnits: BigInt(5),
+      netAmountBaseUnits: BigInt(495),
+      entryCount: 1,
+    });
+    expect(summaryStates).toHaveLength(1);
+  });
+
+  it("backfills legacy earning rows before incrementing summary totals", async () => {
+    const t = convexTest({ schema, modules });
+    const rfsId = await t.run((ctx) =>
+      ctx.db.insert("rfs", {
+        authorUserId: "author",
+        title: "Legacy earnings request",
+        description: "Description",
+        scope: "Scope",
+        tags: [],
+        fundingThresholdBaseUnits: BigInt(1_000),
+        minimumContributionBaseUnits: BigInt(1),
+        currentAmountBaseUnits: BigInt(1_000),
+        fundingTokenAddress: TOKEN,
+        status: "published",
+      }),
+    );
+    await t.run((ctx) =>
+      ctx.db.insert("earningEntries", {
+        sourceKey: "legacy-source",
+        rfsId,
+        researcherUserId: "author",
+        sourceKind: "funding",
+        grossAmountBaseUnits: BigInt(100),
+        platformFeeBaseUnits: BigInt(1),
+        netAmountBaseUnits: BigInt(99),
+        currencyAddress: TOKEN,
+      }),
+    );
+
+    await t.run((ctx) =>
+      recordEarning(ctx, {
+        sourceKey: "new-source",
+        rfsId,
+        researcherUserId: "author",
+        sourceKind: "funding",
+        grossAmountBaseUnits: BigInt(500),
+        currencyAddress: TOKEN,
+        network: "eip155:42431",
+      }),
+    );
+
+    const { entries, summaries } = await t.run(async (ctx) => ({
+      entries: await ctx.db.query("earningEntries").collect(),
+      summaries: await ctx.db.query("earningSummaries").collect(),
+    }));
+    expect(entries).toHaveLength(2);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      researcherUserId: "author",
+      currencyAddress: TOKEN,
+      network: "eip155:42431",
+      grossAmountBaseUnits: BigInt(600),
+      platformFeeBaseUnits: BigInt(6),
+      netAmountBaseUnits: BigInt(594),
+      entryCount: 2,
     });
   });
 });

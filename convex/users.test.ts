@@ -5,6 +5,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 
 import {
+  aggregateEarningsByAsset,
   sumUnsettledTestnetEarningsBaseUnits,
 } from "./users";
 import {
@@ -35,6 +36,35 @@ describe("payout wallet validation", () => {
         { netAmountBaseUnits: BigInt(495) },
       ]),
     ).toBe(BigInt(1_485));
+
+    expect(
+      aggregateEarningsByAsset([
+        {
+          currencyAddress: "0x20C0000000000000000000000000000000000000",
+          network: "eip155:42431",
+          grossAmountBaseUnits: BigInt(1_000),
+          platformFeeBaseUnits: BigInt(10),
+          netAmountBaseUnits: BigInt(990),
+          entryCount: 4,
+        },
+        {
+          currencyAddress: "0x20c0000000000000000000000000000000000000",
+          network: "eip155:42431",
+          grossAmountBaseUnits: BigInt(500),
+          platformFeeBaseUnits: BigInt(5),
+          netAmountBaseUnits: BigInt(495),
+        },
+      ]),
+    ).toEqual([
+      {
+        network: "eip155:42431",
+        currencyAddress: "0x20c0000000000000000000000000000000000000",
+        grossAmountBaseUnits: BigInt(1_500),
+        platformFeeBaseUnits: BigInt(15),
+        netAmountBaseUnits: BigInt(1_485),
+        entryCount: 5,
+      },
+    ]);
   });
 
   it("rejects unauthenticated writes and keeps one normalized row per user", async () => {

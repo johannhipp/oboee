@@ -36,6 +36,7 @@ export const aggregateEarningsByAsset = (
     grossAmountBaseUnits: bigint;
     platformFeeBaseUnits: bigint;
     netAmountBaseUnits: bigint;
+    entryCount?: number;
   }>,
 ) => {
   const groups = new Map<
@@ -55,12 +56,13 @@ export const aggregateEarningsByAsset = (
     const network = row.network ?? "eip155:42431";
     const currencyAddress = row.currencyAddress.toLowerCase();
     const key = `${network}|${currencyAddress}|${row.paymentProtocol ?? ""}`;
+    const count = row.entryCount ?? 1;
     const existing = groups.get(key);
     if (existing) {
       existing.grossAmountBaseUnits += row.grossAmountBaseUnits;
       existing.platformFeeBaseUnits += row.platformFeeBaseUnits;
       existing.netAmountBaseUnits += row.netAmountBaseUnits;
-      existing.entryCount += 1;
+      existing.entryCount += count;
     } else {
       groups.set(key, {
         network,
@@ -69,7 +71,7 @@ export const aggregateEarningsByAsset = (
         grossAmountBaseUnits: row.grossAmountBaseUnits,
         platformFeeBaseUnits: row.platformFeeBaseUnits,
         netAmountBaseUnits: row.netAmountBaseUnits,
-        entryCount: 1,
+        entryCount: count,
       });
     }
   }
@@ -152,7 +154,7 @@ export const getDashboard = query({
   }),
   handler: async (ctx) => {
     const user = await requireAuthedUser(ctx);
-    const [requests, contributions, purchases, payoutWallet, earningRows] =
+    const [requests, contributions, purchases, payoutWallet, earningSummaryState] =
       await Promise.all([
         ctx.db
           .query("rfs")
@@ -174,12 +176,25 @@ export const getDashboard = query({
           .withIndex("by_user", (q) => q.eq("userId", user._id))
           .unique(),
         ctx.db
+          .query("earningSummaryStates")
+          .withIndex("by_researcher", (q) =>
+            q.eq("researcherUserId", user._id),
+          )
+          .unique(),
+      ]);
+    const earningRows = earningSummaryState
+      ? await ctx.db
+          .query("earningSummaries")
+          .withIndex("by_researcher_asset", (q) =>
+            q.eq("researcherUserId", user._id),
+          )
+          .collect()
+      : await ctx.db
           .query("earningEntries")
           .withIndex("by_researcher_currency", (q) =>
             q.eq("researcherUserId", user._id),
           )
-          .collect(),
-      ]);
+          .collect();
     const unsettledTestnetEarningsBaseUnits =
       sumUnsettledTestnetEarningsBaseUnits(earningRows);
     const unsettledEarningsByAsset = aggregateEarningsByAsset(earningRows);

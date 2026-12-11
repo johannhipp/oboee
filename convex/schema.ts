@@ -5,6 +5,7 @@ import {
   contributionFields,
   earningEntryFields,
   paymentEventFields,
+  paymentProtocolValidator,
   purchaseFields,
   refundObligationFields,
   reviewDecisionFields,
@@ -54,6 +55,23 @@ export default defineSchema({
     .index("by_researcher_currency", ["researcherUserId", "currencyAddress"])
     .index("by_rfs", ["rfsId"]),
 
+  earningSummaryStates: defineTable({ researcherUserId: v.string() }).index(
+    "by_researcher",
+    ["researcherUserId"],
+  ),
+
+  earningSummaries: defineTable({
+    researcherUserId: v.string(),
+    assetKey: v.string(),
+    network: v.string(),
+    currencyAddress: v.string(),
+    paymentProtocol: v.optional(paymentProtocolValidator),
+    grossAmountBaseUnits: v.int64(),
+    platformFeeBaseUnits: v.int64(),
+    netAmountBaseUnits: v.int64(),
+    entryCount: v.number(),
+  }).index("by_researcher_asset", ["researcherUserId", "assetKey"]),
+
   paymentEvents: defineTable(paymentEventFields)
     .index("by_challengeId", ["challengeId"])
     .index("by_receiptReference", ["receiptReference"])
@@ -69,6 +87,7 @@ export default defineSchema({
   reviewDecisions: defineTable(reviewDecisionFields)
     .index("by_rfs", ["rfsId"])
     .index("by_skill", ["skillId"])
+    .index("by_skill_reviewer", ["skillId", "reviewerUserId"])
     .index("by_rfs_reviewer", ["rfsId", "reviewerUserId"]),
 
   refundObligations: defineTable(refundObligationFields)
