@@ -5,6 +5,8 @@ import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
 import { createInterface } from "node:readline/promises";
 
+const MAX_CONVEX_INT64 = (BigInt(1) << BigInt(63)) - BigInt(1);
+
 const NETWORK_PROFILES = {
   testnet: {
     caip2: "eip155:84532",
@@ -130,10 +132,10 @@ const main = async () => {
   if (
     rawMaxAmount !== undefined &&
     rawMaxAmount !== "" &&
-    !/^[1-9]\d*$/.test(rawMaxAmount)
+    (!/^[1-9]\d*$/.test(rawMaxAmount) || BigInt(rawMaxAmount) > MAX_CONVEX_INT64)
   ) {
     throw new Error(
-      "OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer.",
+      "OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer within int64 bounds.",
     );
   }
   const maxAmount = rawMaxAmount ? BigInt(rawMaxAmount) : profile.defaultMaxAmount;

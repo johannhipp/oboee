@@ -32,10 +32,10 @@ const createMockMppx = async (body: string, exitCode = 0) => {
   return directory;
 };
 
-const challengeHeader = () => {
+const challengeHeader = (amount = "1") => {
   const request = Buffer.from(
     JSON.stringify({
-      amount: "1",
+      amount,
       currency: PATH_USD,
       recipient: ESCROW,
       methodDetails: { chainId: 42_431 },
@@ -47,11 +47,13 @@ const challengeHeader = () => {
 const runAgainstServer = async ({
   mockMppxDirectory,
   dryRun = false,
+  amount = "1",
   paidBody = JSON.stringify({ status: "ok", resourceId: "contribution-1" }),
   paidReceipt = "receipt-data",
 }: {
   mockMppxDirectory: string;
   dryRun?: boolean;
+  amount?: string;
   paidBody?: string;
   paidReceipt?: string | null;
 }) => {
@@ -59,7 +61,7 @@ const runAgainstServer = async ({
   const server = createServer((request, response) => {
     requestCount += 1;
     if (!request.headers.authorization) {
-      response.writeHead(402, { "WWW-Authenticate": challengeHeader() });
+      response.writeHead(402, { "WWW-Authenticate": challengeHeader(amount) });
       response.end();
       return;
     }
@@ -238,6 +240,24 @@ describe("guarded Tempo payment helper", () => {
             ...process.env,
             MPPX_ACCOUNT: "test-account",
             OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+            OBOE_MAX_PAYMENT_BASE_UNITS: "9223372036854775808",
+            MPPX_BIN: join(mockMppxDirectory, "mppx"),
+          },
+        },
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer"),
+    });
+
+    await expect(
+      execFileAsync(
+        join(process.cwd(), "scripts/pay.sh"),
+        ["--dry-run", "GET", "http://127.0.0.1:9999/api/skills/1/content"],
+        {
+          env: {
+            ...process.env,
+            MPPX_ACCOUNT: "test-account",
+            OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
             OBOE_MPP_RPC_URL: "http://rpc.moderato.tempo.xyz",
             MPPX_BIN: join(mockMppxDirectory, "mppx"),
           },
@@ -246,5 +266,18 @@ describe("guarded Tempo payment helper", () => {
     ).rejects.toMatchObject({
       stderr: expect.stringContaining("OBOE_MPP_RPC_URL must use HTTPS"),
     });
+
+    for (const badAmount of ["18446744073709551617", "00001"]) {
+      const wrappedResult = await runAgainstServer({
+        mockMppxDirectory,
+        dryRun: true,
+        amount: badAmount,
+      });
+      expect(wrappedResult).toHaveProperty("error");
+      expect(wrappedResult.requestCount).toBe(1);
+      expect("error" in wrappedResult ? wrappedResult.error?.stderr : "").toContain(
+        "Refusing amount",
+      );
+    }
   }, 15_000);
 });

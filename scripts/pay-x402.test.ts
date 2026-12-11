@@ -517,7 +517,7 @@ describe("guarded x402 payment CLI", () => {
   }, 15_000);
 
   it("rejects non-positive or malformed OBOE_MAX_PAYMENT_BASE_UNITS before issuing requests", async () => {
-    for (const invalidCap of ["0", "-10", "10.5", "not-a-number"]) {
+    for (const invalidCap of ["0", "-10", "10.5", "not-a-number", "9223372036854775808"]) {
       await expect(
         execFileAsync(
           "node",
