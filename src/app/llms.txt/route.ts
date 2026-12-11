@@ -1,6 +1,9 @@
+import { withApiRequestId } from "@/lib/api/http";
+
 export async function GET(request: Request) {
-  const origin = new URL(request.url).origin;
-  const body = `# Oboe
+  return withApiRequestId(request, async () => {
+    const origin = new URL(request.url).origin;
+    const body = `# Oboe
 
 Oboe is a crowdfunded marketplace for agent-readable technical skills.
 
@@ -15,10 +18,11 @@ Oboe is a crowdfunded marketplace for agent-readable technical skills.
 - Read or purchase a published skill (HTTP 402 MPP / x402): GET ${origin}/api/skills/{id}/content
 `;
 
-  return new Response(body, {
-    headers: {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "public, max-age=300",
-    },
+    return new Response(body, {
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "public, max-age=300",
+      },
+    });
   });
 }
