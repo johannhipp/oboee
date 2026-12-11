@@ -62,9 +62,23 @@ describe("MPP testnet configuration", () => {
   it("creates a charge handler for explicit Moderato configuration", async () => {
     configureTestnet();
 
-    const { getMppx } = await import("./mpp");
+    const { getMppx, getMppxContext, getMppxContextOptional } = await import(
+      "./mpp"
+    );
 
     expect(getMppx().charge).toBeTypeOf("function");
+    const first = getMppxContext("oboe.sh");
+    const second = getMppxContext("oboe.sh");
+    expect(first.instance).toBe(second.instance);
+    expect(first.network).toMatchObject({
+      caip2: "eip155:42431",
+      currency: PATH_USD,
+      testnet: true,
+    });
+    expect(getMppxContextOptional("oboe.sh")?.instance).toBe(first.instance);
+
+    process.env.MPP_ENABLED = "false";
+    expect(getMppxContextOptional("oboe.sh")).toBeNull();
   });
 
   it("fails closed when fee sponsorship is enabled without a valid key", async () => {

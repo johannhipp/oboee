@@ -1,15 +1,28 @@
 import { ConvexError } from "convex/values";
 
 import {
+  BASE_MAINNET_CAIP2,
+  BASE_SEPOLIA_CAIP2,
+  TEMPO_MAINNET_CAIP2,
+  TEMPO_MODERATO_CAIP2,
+  isAllowedCurrencyForMode,
+} from "../../shared/domain/networks";
+import {
   canonicalizePaymentServerCommand,
   type PaymentServerCommand,
 } from "../../shared/server-command";
-import { getServerCommandSecret } from "./env";
+import { getNetworkMode, getServerCommandSecret } from "./env";
 
 const COMMAND_TTL_MS = 60_000;
 const CLOCK_SKEW_MS = 5_000;
 const HEX_SIGNATURE_PATTERN = /^[0-9a-f]{64}$/;
 const POSITIVE_INTEGER_PATTERN = /^[1-9]\d*$/;
+const CAIP2_EVM_PATTERN = /^eip155:[1-9]\d*$/;
+const TEMPO_NETWORKS = new Set<string>([
+  TEMPO_MODERATO_CAIP2,
+  TEMPO_MAINNET_CAIP2,
+]);
+const BASE_NETWORKS = new Set<string>([BASE_SEPOLIA_CAIP2, BASE_MAINNET_CAIP2]);
 
 const commandError = (message: string): never => {
   throw new ConvexError({ code: "INVALID_COMMAND", message });
@@ -48,6 +61,36 @@ const validateCommandFields = (command: PaymentServerCommand, now: number) => {
   }
   if ((command.paymentProtocol === undefined) !== (command.network === undefined)) {
     commandError("Payment command protocol and network must be specified together.");
+  }
+  if (
+    command.network !== undefined &&
+    !CAIP2_EVM_PATTERN.test(command.network.trim())
+  ) {
+    commandError("Payment command network must be a valid CAIP-2 chain ID.");
+  }
+  if (command.paymentProtocol !== undefined && command.network !== undefined) {
+    const normalizedNetwork = command.network.trim().toLowerCase();
+    const matchesRail =
+      command.paymentProtocol === "mpp"
+        ? TEMPO_NETWORKS.has(normalizedNetwork)
+        : BASE_NETWORKS.has(normalizedNetwork);
+    if (!matchesRail) {
+      commandError("Payment command protocol does not match network.");
+    }
+  }
+  const mode = getNetworkMode();
+  if (
+    !isAllowedCurrencyForMode(
+      command.currencyAddress,
+      command.network,
+      command.paymentProtocol,
+      mode,
+    )
+  ) {
+    throw new ConvexError({
+      code: "INVALID_CURRENCY",
+      message: `Payment command currency or network is not valid for ${mode} mode.`,
+    });
   }
   if (command.nonce.length < 16 || command.nonce.length > 128) {
     commandError("Payment command nonce is invalid.");

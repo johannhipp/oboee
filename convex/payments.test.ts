@@ -4,6 +4,7 @@ import { anyApi } from "convex/server";
 import { convexTest, type TestConvex } from "convex-test";
 import { describe, expect, it } from "vitest";
 
+import { assertNoReceiptReplay } from "./lib/paymentBoundary";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -604,5 +605,56 @@ describe("payment recording", () => {
         receiptReference: `0x${"ee".repeat(32)}`,
       }),
     ).rejects.toThrow("INVALID_COMMAND");
+
+    await expect(
+      recordPayment(t, {
+        operation: "fund",
+        resourceId: rfsId,
+        amountBaseUnits: BigInt(10),
+        currencyAddress: TOKEN,
+        paymentProtocol: "mpp",
+        network: "tempo-moderato",
+        challengeId: "challenge-bad-caip2",
+        receiptReference: `0x${"dd".repeat(32)}`,
+      }),
+    ).rejects.toThrow("INVALID_COMMAND");
+
+    await expect(
+      recordPayment(t, {
+        operation: "fund",
+        resourceId: rfsId,
+        amountBaseUnits: BigInt(10),
+        currencyAddress: TOKEN,
+        paymentProtocol: "mpp",
+        network: "eip155:84532",
+        challengeId: "challenge-rail-mismatch",
+        receiptReference: `0x${"cc".repeat(32)}`,
+      }),
+    ).rejects.toThrow("INVALID_COMMAND");
+
+    // Pre-existing legacy mixed-case paymentEvent rows still trigger conflict when queried raw.
+    const legacyMixedReceipt = `0xAbCd${"12".repeat(30)}`;
+    await t.run(async (ctx) => {
+      await ctx.db.insert("paymentEvents", {
+        type: "fund",
+        resourceId: rfsId,
+        challengeId: "challenge-legacy-mixed",
+        receiptReference: legacyMixedReceipt,
+        amountBaseUnits: BigInt(10),
+        currencyAddress: TOKEN,
+        network: "eip155:42431",
+        paymentProtocol: "mpp",
+        status: "accepted",
+      });
+    });
+    await expect(
+      t.run((ctx) =>
+        assertNoReceiptReplay(ctx, {
+          challengeId: "challenge-legacy-mixed-replay",
+          receiptReference: legacyMixedReceipt,
+          network: "eip155:42431",
+        }),
+      ),
+    ).rejects.toThrow("IDEMPOTENCY_CONFLICT");
   });
 });
