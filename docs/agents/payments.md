@@ -34,7 +34,7 @@ sequenceDiagram
 
 ### 1. Inspect Challenges Safely (`--dry-run`)
 
-Both helper scripts enforce `https://` for remote hosts (permitting `http://` only for loopback hosts such as `127.0.0.1` or `localhost`), decode the `402` challenge, verify chain/asset/recipient against `OBOE_EXPECTED_ESCROW_ADDRESS` and `OBOE_MAX_PAYMENT_BASE_UNITS` (`1..9000` testnet default, `1..100000000` mainnet default), and exit **without** signing or broadcasting anything:
+Both helper scripts enforce `https://` for remote hosts (permitting `http://` only for loopback hosts such as `127.0.0.1` or `localhost`), refuse `3xx` redirects, decode the `402` challenge, verify chain/asset/recipient against `OBOE_EXPECTED_ESCROW_ADDRESS` and `OBOE_MAX_PAYMENT_BASE_UNITS` (`1..9000` testnet default, `1..100000000` mainnet default, capped at `MAX_CONVEX_INT64`), and verify both settlement headers and `{ status: "ok", resourceId }` application results when paying. In `--dry-run` mode they exit **without** signing or broadcasting anything:
 
 ```bash
 # Option A: Coinbase x402 dry-run (Base Sepolia USDC)
@@ -80,7 +80,7 @@ curl --fail-with-body \
   https://oboe.sh/api/skills/<skill-id>/content
 ```
 
-The server verifies the HMAC signature (`oboe-receipt-token-v1`), checks `skillId`, validates `iat <= now + 60s` and the **30-day `exp` lifetime**, and verifies the `(purchaseId, receiptReference)` pair directly against Convex (`purchases.verifyReceiptAccess`). Paid and write responses return `X-Request-Id` alongside `Cache-Control: private, no-store`.
+The server verifies the HMAC signature (`oboe-receipt-token-v2`), checks `skillId`, `network`, `iat <= now + 60s`, and the mandatory **30-day `exp` lifetime**, and verifies `(purchaseId, receiptReference, network)` directly against Convex (`purchases.verifyReceiptAccess`). Paid and write responses return `X-Request-Id` alongside `Cache-Control: private, no-store`.
 
 ## Recipes
 

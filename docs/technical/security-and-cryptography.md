@@ -16,7 +16,7 @@ flowchart LR
     hmacBind[HMAC oboe-x402-binding-v1]
   end
   subgraph Convex Ledger Boundary
-    hmacCmd[HMAC oboe-payment-v2 + 30s TTL]
+    hmacCmd[HMAC oboe-payment-v2 + Nonce + Int64 Caps]
     replayIdx[paymentEvents: by_challengeId + by_receiptReference]
     modeGuard[isAllowedCurrencyForMode]
   end
@@ -35,7 +35,7 @@ All server-issued tokens use Web Crypto (`crypto.subtle`) HMAC-SHA256 with disti
 | Purpose | Domain Prefix | Lifetime & Verified Claims | Source |
 |---|---|---|---|
 | HTTP -> Convex settlement ingress | `oboe-payment-v2` canonical array | `issuedAt`, `expiresAt` (`<= 60s` max, `30s` issued), `nonce` (`16..128` chars), `operation`, `resourceId`, `amountBaseUnits`, `currencyAddress`, `challengeId`, `receiptReference`, **required** `(paymentProtocol, network)`, optional `principalUserId` | `shared/server-command.ts`, `convex/lib/serverCommand.ts` |
-| Anonymous skill buyer re-reads | `oboe-receipt-token-v1:` | `v: 1`, `skillId`, `purchaseId`, lowercase `receiptReference`, `iat <= now + 60s`, **30-day bounded `exp`**; cross-checked against Convex `purchases.verifyReceiptAccess` | `src/lib/api/receipt-token.ts` |
+| Anonymous skill buyer re-reads | `oboe-receipt-token-v2:` | `v: 2`, `skillId`, `purchaseId`, lowercase `receiptReference`, normalized `network`, `iat <= now + 60s`, mandatory **30-day `exp`**; cross-checked against Convex `purchases.verifyReceiptAccess` including `purchase.network` | `src/lib/api/receipt-token.ts`, `convex/purchases.ts` |
 | Browser -> CLI x402 user binding | `oboe-x402-binding-v1:` | `v: 1`, `principalUserId`, `resourcePath`, `amountBaseUnits`, `network`, `iat`, `exp` (`15m` max) via `extensions.oboeBinding` & `X-Oboe-Payment-Binding` | `src/lib/payments/x402-binding.ts` |
 | MPP signed challenges | `mppx` SDK (`MPP_SECRET_KEY`) | Signed `WWW-Authenticate` request (`amount`, `currency`, `recipient`, `externalId`) verified on retry + sharded SQLite Durable Object `MppxStore` (`replayShards: 64`) on Cloudflare Workers (`Store.memory()` in local Node) | `src/lib/mpp.ts`, `src/lib/mpp-store.ts`, `src/lib/api/payment.ts` |
 
@@ -53,7 +53,7 @@ Before contacting the remote x402 facilitator (`/verify` then `/settle`), Oboe v
 - **EIP-3009 format & clock bounds:** Valid nonzero `from`/`to` EVM addresses, non-trivial hex `nonce` (`>= 4` chars), valid hex `signature`, and `BigInt(validAfter) <= now + 30s < BigInt(validBefore)` (expired authorizations never reach `/verify`).
 - **Local EIP-712 `TransferWithAuthorization` verification (`viem` `verifyTypedData`):** Standard 65-byte EOA signatures (`0x` + 130 hex chars) are cryptographically verified locally against `(tokenName, tokenVersion, chainId, verifyingContract)` and 32-byte `nonce` BEFORE hitting the facilitator; spoofed signers fail immediately with `402 INVALID_CHALLENGE`.
 - **Facilitator transport & response schema:** `fetch(..., { redirect: "error" })` with 12-second `AbortController` timeout; verifies `isValid` boolean on `/verify`, `success === true`, `0x[0-9a-fA-F]{64}` transaction hash format, and settled `network === config.network` on `/settle` without reflecting raw facilitator error bodies to clients.
-- **Binding verification & CLI HTTPS/redirect guard:** Rejects conflicting header vs `extensions.oboeBinding` tokens, tampered signatures, wrong routes/amounts/networks, or expired 15-minute binding tokens before calling `/verify`. Both CLI helpers (`scripts/pay.sh`, `scripts/pay-x402.mjs`) refuse non-loopback `http://` URLs and refuse `3xx` HTTP redirects on unpaid challenge and authorized retry requests.
+- **Binding verification & CLI HTTPS/redirect/envelope guard:** Rejects conflicting header vs `extensions.oboeBinding` tokens, tampered signatures, wrong routes/amounts/networks, or expired 15-minute binding tokens before calling `/verify`. Both CLI helpers (`scripts/pay.sh`, `scripts/pay-x402.mjs`) refuse non-loopback `http://` URLs, refuse `3xx` HTTP redirects on unpaid challenge and authorized retry requests, and verify both settlement proof (`Payment-Receipt` / `PAYMENT-RESPONSE`) and Oboe's `{ status: "ok", resourceId }` application envelope before reporting success.
 
 ### 3. Global Dual-Index Replay Protection (`convex/schema.ts`, `paymentBoundary.ts`)
 
@@ -69,7 +69,8 @@ Every accepted payment and `refundObligation` writes a normalized row into `paym
 
 ### 5. HTTP Caching, Request Correlation, Headers & Input Caps
 
-- **No-cache paid & mutation responses:** Unpaid `402` emits `Cache-Control: no-store` and comprehensive `Vary`; `okWrite(...)` defaults to `Cache-Control: private, no-store` and `problem(...)` defaults to `Cache-Control: no-store`, ensuring private Markdown, `X-Oboe-Access-Token`, write receipts, and errors are never cached by intermediaries. All API routes run behind `withApiRequestId` and return `X-Request-Id`.
+- **Server command & Convex `int64` bounds (`server.ts`, `convex/lib/env.ts`, `serverCommand.ts`, `contributions.ts`):** `OBOE_MAX_PAYMENT_BASE_UNITS`, incoming `amountBaseUnits`, and accumulated RFS totals are bounded by `MAX_CONVEX_INT64` (`2^63 - 1`, exported from `shared/domain/networks.ts`). `validateCommandFields` enforces `normalizeEvmAddress(currencyAddress)` and strict field length bounds (`resourceId <= 128`, `challengeId <= 512`, `receiptReference <= 256`, `principalUserId <= 256`, `network <= 32`). If an on-chain contribution settles whose addition would exceed `MAX_CONVEX_INT64`, `applyContributionPayment` persists a durable `refundObligations` record (`status: "pending"`, paired with a `paymentEvents` row with `status: "refund_due"` and HTTP `409 REFUND_DUE`) instead of failing post-settlement.
+- **No-cache paid & mutation responses:** Unpaid `402` emits `Cache-Control: no-store` and comprehensive `Vary`; `okWrite(...)` defaults to `Cache-Control: private, no-store` and `problem(...)` defaults to `Cache-Control: no-store`, ensuring private Markdown, `X-Oboe-Access-Token` (`oboe-receipt-token-v2`, bound to `skillId`, `purchaseId`, `receiptReference`, and `network`), write receipts, and errors are never cached by intermediaries. All API routes run behind `withApiRequestId` and return `X-Request-Id`.
 - **CSP & security headers (`next.config.ts`):** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and strict CSP.
 - **Input DoS limits:** Both Next.js parsers (`src/lib/api/parsers.ts`) and Convex mutations (`convex/rfs.ts`) enforce shared character caps (`shared/domain/strings.ts`).
 - **Redacted logging (`src/lib/observability/logger.ts`):** Keys matching secrets, keys, tokens, cookies, signatures, or authorization headers are replaced with `"[REDACTED]"` prior to stdout emission.
