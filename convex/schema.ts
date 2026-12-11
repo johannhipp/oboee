@@ -76,6 +76,7 @@ export default defineSchema({
   paymentEvents: defineTable(paymentEventFields)
     .index("by_challengeId", ["challengeId"])
     .index("by_receiptReference", ["receiptReference"])
+    .index("by_receiptReferenceNormalized", ["receiptReferenceNormalized"])
     .index("by_type_resource", ["type", "resourceId"]),
 
   paymentCommandNonces: defineTable({

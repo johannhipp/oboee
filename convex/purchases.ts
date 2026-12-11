@@ -60,6 +60,7 @@ export const applyPurchasePayment = async (
     resourceId: skillId,
     challengeId: args.challengeId,
     receiptReference,
+    receiptReferenceNormalized: receiptReference,
     amountBaseUnits: args.amountBaseUnits,
     currencyAddress,
     ...(network ? { network } : {}),

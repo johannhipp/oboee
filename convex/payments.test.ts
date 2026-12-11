@@ -732,10 +732,10 @@ describe("payment recording", () => {
       }),
     ).rejects.toThrow("INVALID_COMMAND");
 
-    // Pre-existing legacy mixed-case paymentEvent rows still trigger conflict when queried raw.
+    // Pre-existing legacy mixed-case paymentEvent rows still trigger conflict against canonical lowercase replays.
     const legacyMixedReceipt = `0xAbCd${"12".repeat(30)}`;
-    await t.run(async (ctx) => {
-      await ctx.db.insert("paymentEvents", {
+    const legacyEventId = await t.run(async (ctx) =>
+      ctx.db.insert("paymentEvents", {
         type: "fund",
         resourceId: rfsId,
         challengeId: "challenge-legacy-mixed",
@@ -745,13 +745,32 @@ describe("payment recording", () => {
         network: "eip155:42431",
         paymentProtocol: "mpp",
         status: "accepted",
-      });
-    });
+      }),
+    );
     await expect(
       t.run((ctx) =>
         assertNoReceiptReplay(ctx, {
           challengeId: "challenge-legacy-mixed-replay",
-          receiptReference: legacyMixedReceipt,
+          receiptReference: legacyMixedReceipt.toLowerCase(),
+          network: "eip155:42431",
+        }),
+      ),
+    ).rejects.toThrow("IDEMPOTENCY_CONFLICT");
+
+    const migration = await t.mutation(
+      anyApi.paymentIngress.backfillReceiptReferenceNormalized,
+      { paginationOpts: { numItems: 10, cursor: null } },
+    );
+    expect(migration).toMatchObject({ isDone: true, updated: 1 });
+    const migrated = await t.run((ctx) => ctx.db.get(legacyEventId));
+    expect(migrated?.receiptReferenceNormalized).toBe(
+      legacyMixedReceipt.toLowerCase(),
+    );
+    await expect(
+      t.run((ctx) =>
+        assertNoReceiptReplay(ctx, {
+          challengeId: "challenge-legacy-mixed-after-backfill",
+          receiptReference: legacyMixedReceipt.toLowerCase(),
           network: "eip155:42431",
         }),
       ),
