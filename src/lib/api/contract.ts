@@ -40,6 +40,16 @@ export const API_ROUTE_CONTRACT = [
     description: "Machine-readable OpenAPI 3.1 contract generated from Oboe routes.",
   },
   {
+    operationId: "healthCheck",
+    method: "GET",
+    path: "/api/health",
+    file: "src/app/api/health/route.ts",
+    auth: "public",
+    payment: "none",
+    resource: "health",
+    description: "Readiness probe reporting safe network mode and configuration status.",
+  },
+  {
     operationId: "createRfs",
     method: "POST",
     path: "/api/rfs",

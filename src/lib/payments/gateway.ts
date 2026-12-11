@@ -8,6 +8,7 @@ import {
   readX402ServerConfiguration,
 } from "../env/server";
 import { getActiveMppNetworkInfo, getMppx } from "../mpp";
+import { logEvent } from "../observability/logger";
 import { buildX402Challenge, verifyAndSettleX402Payment } from "./x402";
 import {
   X402_BINDING_HEADER,
@@ -75,7 +76,9 @@ export const handlePaidRequest = async (input: {
   principalUserId?: string;
   onVerified: (payment: VerifiedGatewayPayment) => Promise<Response>;
   x402Fetch?: typeof fetch;
+  requestId?: string;
 }): Promise<Response> => {
+  const startedAt = Date.now();
   const protocol = detectIncomingPaymentProtocol(input.request.headers);
   const mppConfig = readMppServerConfigurationOptional();
   const x402Config = readX402ServerConfiguration();
@@ -88,27 +91,46 @@ export const handlePaidRequest = async (input: {
         503,
       );
     }
-    const verified = await verifyAndSettleX402Payment(input.request, {
-      amountBaseUnits: input.amountBaseUnits,
-      resourceUrl: input.request.url,
-      description: input.description,
-      config: x402Config,
-      fetchImpl: input.x402Fetch,
-    });
-    const principalUserId = verified.principalUserId ?? input.principalUserId;
-    const appResponse = await input.onVerified({
-      amountBaseUnits: verified.amountBaseUnits,
-      currencyAddress: verified.currencyAddress,
-      challengeId: verified.challengeId,
-      receiptReference: verified.receiptReference,
-      ...(principalUserId ? { principalUserId } : {}),
-      paymentProtocol: "x402",
-      network: verified.network,
-    });
-    return cloneResponseWithHeaders(appResponse, {
-      ...verified.responseHeaders,
-      "Cache-Control": "no-store",
-    });
+    try {
+      const verified = await verifyAndSettleX402Payment(input.request, {
+        amountBaseUnits: input.amountBaseUnits,
+        resourceUrl: input.request.url,
+        description: input.description,
+        config: x402Config,
+        fetchImpl: input.x402Fetch,
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+      });
+      logEvent("info", "payment.verified", {
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+        paymentProtocol: "x402",
+        network: verified.network,
+        amountBaseUnits: verified.amountBaseUnits,
+        durationMs: Date.now() - startedAt,
+      });
+      const principalUserId = verified.principalUserId ?? input.principalUserId;
+      const appResponse = await input.onVerified({
+        amountBaseUnits: verified.amountBaseUnits,
+        currencyAddress: verified.currencyAddress,
+        challengeId: verified.challengeId,
+        receiptReference: verified.receiptReference,
+        ...(principalUserId ? { principalUserId } : {}),
+        paymentProtocol: "x402",
+        network: verified.network,
+      });
+      return cloneResponseWithHeaders(appResponse, {
+        ...verified.responseHeaders,
+        "Cache-Control": "no-store",
+      });
+    } catch (error) {
+      logEvent("warn", "payment.failed", {
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+        paymentProtocol: "x402",
+        network: x402Config.network,
+        durationMs: Date.now() - startedAt,
+        error,
+      });
+      throw error;
+    }
   }
 
   if (protocol === "mpp") {
@@ -120,12 +142,21 @@ export const handlePaidRequest = async (input: {
       );
     }
     const mppNetwork = getActiveMppNetworkInfo();
+    let appCallbackInvoked = false;
     const paidHandler = getMppx().charge({
       amount: input.amountDecimal,
       description: input.description,
       ...(input.externalId ? { externalId: input.externalId } : {}),
     })(async (paidRequest: Request) => {
+      appCallbackInvoked = true;
       const payment = readVerifiedPayment(paidRequest);
+      logEvent("info", "payment.verified", {
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+        paymentProtocol: "mpp",
+        network: mppNetwork.caip2,
+        amountBaseUnits: payment.amountBaseUnits,
+        durationMs: Date.now() - startedAt,
+      });
       return input.onVerified({
         amountBaseUnits: payment.amountBaseUnits,
         currencyAddress: payment.currencyAddress,
@@ -141,6 +172,15 @@ export const handlePaidRequest = async (input: {
       });
     });
     const paidResponse = await paidHandler(input.request);
+    if (!appCallbackInvoked && paidResponse.status >= 400) {
+      logEvent("warn", "payment.failed", {
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+        paymentProtocol: "mpp",
+        network: mppNetwork.caip2,
+        status: paidResponse.status,
+        durationMs: Date.now() - startedAt,
+      });
+    }
     return cloneResponseWithHeaders(paidResponse, {
       "Cache-Control": "no-store",
     });
@@ -216,6 +256,13 @@ export const handlePaidRequest = async (input: {
     "Vary",
     "Authorization, PAYMENT-SIGNATURE, X-PAYMENT, X-Oboe-Access-Token, X-Oboe-Payment-Binding",
   );
+
+  logEvent("info", "payment.challenge_issued", {
+    ...(input.requestId ? { requestId: input.requestId } : {}),
+    protocols,
+    amountBaseUnits: input.amountBaseUnits,
+    durationMs: Date.now() - startedAt,
+  });
 
   return new Response(
     JSON.stringify({

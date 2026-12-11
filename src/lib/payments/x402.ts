@@ -4,6 +4,7 @@ import { normalizeEvmAddress } from "../../../shared/domain/strings";
 import { HttpProblem } from "../api/http";
 import { PaymentCredentialError } from "../api/payment";
 import { readX402ServerConfiguration } from "../env/server";
+import { logEvent } from "../observability/logger";
 import { X402_BINDING_HEADER, verifyX402BindingToken } from "./x402-binding";
 
 const FACILITATOR_TIMEOUT_MS = 12_000;
@@ -470,6 +471,7 @@ export const verifyAndSettleX402Payment = async (
     config?: X402Config | null;
     fetchImpl?: typeof fetch;
     nowMs?: number;
+    requestId?: string;
   },
 ): Promise<X402VerifiedPayment> => {
   const config =
@@ -548,6 +550,7 @@ export const verifyAndSettleX402Payment = async (
 
   const callFacilitator = async (path: "/verify" | "/settle"): Promise<unknown> => {
     const controller = new AbortController();
+    const startedAt = Date.now();
     const timer = setTimeout(() => controller.abort(), FACILITATOR_TIMEOUT_MS);
     try {
       const response = await fetchFn(`${config.facilitatorUrl}${path}`, {
@@ -560,6 +563,14 @@ export const verifyAndSettleX402Payment = async (
           paymentRequirements: challenge.requirements,
         }),
         signal: controller.signal,
+      });
+      const durationMs = Date.now() - startedAt;
+      logEvent(response.ok ? "info" : "warn", "x402.facilitator_call", {
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+        path,
+        status: response.status,
+        durationMs,
+        ok: response.ok,
       });
       if (!response.ok) {
         const errorText = await response.text().catch(() => "");
@@ -574,6 +585,13 @@ export const verifyAndSettleX402Payment = async (
       if (error instanceof HttpProblem) {
         throw error;
       }
+      logEvent("warn", "x402.facilitator_call", {
+        ...(input.requestId ? { requestId: input.requestId } : {}),
+        path,
+        status: 503,
+        durationMs: Date.now() - startedAt,
+        ok: false,
+      });
       throw new HttpProblem(
         "PAYMENT_UNAVAILABLE",
         "x402 facilitator request failed.",
