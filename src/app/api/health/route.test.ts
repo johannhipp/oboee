@@ -40,7 +40,7 @@ describe("GET /api/health", () => {
       checks: {
         convex: { configured: true },
         mpp: { enabled: true, configured: true, network: "eip155:42431" },
-        x402: { configured: true, network: "eip155:84532" },
+        x402: { enabled: true, configured: true, network: "eip155:84532" },
       },
     });
   });
@@ -68,6 +68,16 @@ describe("GET /api/health", () => {
     await expect(broken.json()).resolves.toMatchObject({
       status: "error",
       networkMode: "invalid",
+    });
+
+    vi.stubEnv("OBOE_NETWORK_MODE", "testnet");
+    vi.stubEnv("X402_ENABLED", "false");
+    const x402Off = await GET(new Request("https://oboe.sh/api/health"));
+    expect(x402Off.status).toBe(200);
+    await expect(x402Off.json()).resolves.toMatchObject({
+      checks: {
+        x402: { enabled: false, configured: false },
+      },
     });
   });
 });

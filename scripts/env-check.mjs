@@ -86,6 +86,34 @@ export const validateOboeEnv = (env, requestedMode) => {
     );
   }
 
+  const rawMaxUnits = env.OBOE_MAX_PAYMENT_BASE_UNITS?.trim();
+  if (rawMaxUnits) {
+    if (!/^[1-9]\d*$/.test(rawMaxUnits)) {
+      errors.push("OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer.");
+    } else if (BigInt(rawMaxUnits) > BigInt("9223372036854775807")) {
+      errors.push("OBOE_MAX_PAYMENT_BASE_UNITS must fit in Convex int64 storage.");
+    }
+  }
+
+  const rawTrustedOrigins = env.OBOE_TRUSTED_ORIGINS?.trim();
+  if (rawTrustedOrigins) {
+    for (const entry of rawTrustedOrigins.split(",")) {
+      const trimmed = entry.trim();
+      if (!trimmed) continue;
+      let parsedOrigin;
+      try {
+        parsedOrigin = new URL(trimmed);
+      } catch {
+        errors.push("OBOE_TRUSTED_ORIGINS entries must be valid URLs.");
+        break;
+      }
+      if (mode === "mainnet" && parsedOrigin.protocol !== "https:") {
+        errors.push("OBOE_TRUSTED_ORIGINS entries must use https in mainnet mode.");
+        break;
+      }
+    }
+  }
+
   if (mode === "mainnet") {
     if (env.OBOE_MAINNET_CONFIRMED?.trim() !== "true") {
       errors.push("In mainnet mode, OBOE_MAINNET_CONFIRMED=true is required.");
@@ -152,6 +180,18 @@ export const validateOboeEnv = (env, requestedMode) => {
       errors.push("X402_RECIPIENT_ADDRESS must be a valid nonzero EVM address.");
     } else if (env.X402_RECIPIENT_ADDRESS && !isAddress(env.X402_RECIPIENT_ADDRESS)) {
       errors.push("X402_RECIPIENT_ADDRESS must be a valid nonzero EVM address.");
+    }
+    const rawFacilitator = env.X402_FACILITATOR_URL?.trim();
+    if (rawFacilitator) {
+      let facilitatorUrl;
+      try {
+        facilitatorUrl = new URL(rawFacilitator);
+      } catch {
+        errors.push("X402_FACILITATOR_URL must be a valid URL.");
+      }
+      if (facilitatorUrl && mode === "mainnet" && facilitatorUrl.protocol !== "https:") {
+        errors.push("In mainnet mode, X402_FACILITATOR_URL must use https.");
+      }
     }
     if (mode === "mainnet" && !env.X402_FACILITATOR_API_KEY?.trim()) {
       warnings.push(

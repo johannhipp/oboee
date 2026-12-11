@@ -47,6 +47,7 @@ export async function GET(request: Request) {
   }
 
   let x402Configured = false;
+  const x402Enabled = process.env.X402_ENABLED?.trim().toLowerCase() !== "false";
   let x402Caip2: string | undefined;
   try {
     const x402 = readX402ServerConfiguration();
@@ -90,6 +91,7 @@ export async function GET(request: Request) {
           ...(mppCaip2 ? { network: mppCaip2 } : {}),
         },
         x402: {
+          enabled: x402Enabled,
           configured: x402Configured,
           ...(x402Caip2 ? { network: x402Caip2 } : {}),
         },
