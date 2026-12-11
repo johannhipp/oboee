@@ -33,7 +33,10 @@ export { PaymentConfigurationError };
 
 const sharedStore = Store.memory();
 
-const createMppx = (configuration: ReturnType<typeof readMppServerConfiguration>) => {
+const createMppx = (
+  configuration: ReturnType<typeof readMppServerConfiguration>,
+  realm?: string,
+) => {
   const chain = configuration.testnet ? tempoModerato : tempoMainnet;
   const client = createClient({
     chain,
@@ -42,6 +45,7 @@ const createMppx = (configuration: ReturnType<typeof readMppServerConfiguration>
 
   return Mppx.create({
     secretKey: configuration.secretKey,
+    ...(realm ? { realm } : {}),
     methods: [
       tempo.charge({
         currency: configuration.currency,
@@ -57,10 +61,13 @@ const createMppx = (configuration: ReturnType<typeof readMppServerConfiguration>
   });
 };
 
-let cachedKey = "";
-let mppxInstance: ReturnType<typeof createMppx> | null = null;
+const MAX_CACHED_REALMS = 16;
+const mppxInstances = new Map<
+  string,
+  { instance: ReturnType<typeof createMppx>; key: string }
+>();
 
-export const getMppx = () => {
+export const getMppx = (realm?: string) => {
   const configuration = readMppServerConfiguration();
   const nextKey = [
     configuration.mode,
@@ -70,13 +77,26 @@ export const getMppx = () => {
     configuration.rpcUrl,
     configuration.feePayerPrivateKey ? "sponsored" : "unsponsored",
     configuration.secretKey,
+    realm ?? "",
   ].join("|");
 
-  if (!mppxInstance || cachedKey !== nextKey) {
-    mppxInstance = createMppx(configuration);
-    cachedKey = nextKey;
+  const cacheKey = realm ?? "";
+  const cached = mppxInstances.get(cacheKey);
+  if (cached?.key === nextKey) {
+    mppxInstances.delete(cacheKey);
+    mppxInstances.set(cacheKey, cached);
+    return cached.instance;
   }
-  return mppxInstance;
+
+  const instance = createMppx(configuration, realm);
+  mppxInstances.delete(cacheKey);
+  mppxInstances.set(cacheKey, { instance, key: nextKey });
+  while (mppxInstances.size > MAX_CACHED_REALMS) {
+    const oldestRealm = mppxInstances.keys().next().value;
+    if (oldestRealm === undefined) break;
+    mppxInstances.delete(oldestRealm);
+  }
+  return instance;
 };
 
 export const getActiveMppNetworkInfo = () => {

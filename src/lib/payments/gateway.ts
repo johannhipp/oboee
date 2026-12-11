@@ -1,3 +1,4 @@
+import { Challenge } from "mppx";
 import { Types as X402Types } from "mppx/x402";
 
 import type { PaymentProtocol } from "../../../shared/domain/status";
@@ -79,6 +80,8 @@ export const handlePaidRequest = async (input: {
   requestId?: string;
 }): Promise<Response> => {
   const startedAt = Date.now();
+  const requestUrl = new URL(input.request.url);
+  const realm = requestUrl.hostname;
   const protocol = detectIncomingPaymentProtocol(input.request.headers);
   const mppConfig = readMppServerConfigurationOptional();
   const x402Config = readX402ServerConfiguration();
@@ -143,7 +146,7 @@ export const handlePaidRequest = async (input: {
     }
     const mppNetwork = getActiveMppNetworkInfo();
     let appCallbackInvoked = false;
-    const paidHandler = getMppx().charge({
+    const paidHandler = getMppx(realm).charge({
       amount: input.amountDecimal,
       description: input.description,
       ...(input.externalId ? { externalId: input.externalId } : {}),
@@ -200,14 +203,13 @@ export const handlePaidRequest = async (input: {
 
   if (mppConfig) {
     const mppNetwork = getActiveMppNetworkInfo();
-    const mpp402 = await getMppx().charge({
+    const mppChallenge = await getMppx(realm).challenge.tempo.charge({
       amount: input.amountDecimal,
       description: input.description,
+      scope: `${input.request.method.toUpperCase()} ${requestUrl.pathname}`,
       ...(input.externalId ? { externalId: input.externalId } : {}),
-    })(() => new Response("ok"))(input.request);
-    for (const [key, value] of mpp402.headers.entries()) {
-      headers.set(key, value);
-    }
+    });
+    headers.set("WWW-Authenticate", Challenge.serialize(mppChallenge));
     protocols.push("mpp");
     accepts.push({
       protocol: "mpp",
@@ -224,7 +226,7 @@ export const handlePaidRequest = async (input: {
   if (x402Config && input.externalId) {
     principalBindingToken = await createX402BindingToken({
       principalUserId: input.externalId,
-      resourcePath: new URL(input.request.url).pathname,
+      resourcePath: requestUrl.pathname,
       amountBaseUnits: input.amountBaseUnits,
       network: x402Config.network,
     });
