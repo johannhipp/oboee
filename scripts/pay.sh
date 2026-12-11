@@ -4,43 +4,85 @@ set -euo pipefail
 
 MODERATO_CHAIN_ID="42431"
 MODERATO_PATH_USD="0x20c0000000000000000000000000000000000000"
-MODERATO_RPC_URL="${OBOE_MPP_RPC_URL:-https://rpc.moderato.tempo.xyz}"
+MAINNET_CHAIN_ID="4217"
+MAINNET_USDC_E="0x20c000000000000000000000b9537d11c60e8b50"
+MAINNET_PATH_USD="0x20c0000000000000000000000000000000000000"
 REPOSITORY_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 MPPX_BIN="${MPPX_BIN:-$REPOSITORY_ROOT/node_modules/.bin/mppx}"
 
 usage() {
   cat <<'EOF'
-Make one guarded Oboe payment on Tempo Moderato.
+Make one guarded Oboe payment via MPP (Tempo).
 
 Usage:
   MPPX_ACCOUNT=<name> OBOE_EXPECTED_ESCROW_ADDRESS=<0x...> \
-    ./scripts/pay.sh METHOD URL [JSON_BODY]
-  MPPX_ACCOUNT=<name> OBOE_EXPECTED_ESCROW_ADDRESS=<0x...> \
-    ./scripts/pay.sh --dry-run METHOD URL [JSON_BODY]
+    ./scripts/pay.sh [--dry-run] [--network testnet|mainnet] METHOD URL [JSON_BODY]
 
 Examples:
   MPPX_ACCOUNT=demo OBOE_EXPECTED_ESCROW_ADDRESS=0x... \
-    ./scripts/pay.sh POST http://127.0.0.1:3000/api/rfs/<id>/fund '{"amount":"0.001"}'
+    ./scripts/pay.sh --dry-run POST http://127.0.0.1:3000/api/rfs/<id>/fund '{"amount":"0.001"}'
   MPPX_ACCOUNT=demo OBOE_EXPECTED_ESCROW_ADDRESS=0x... \
     ./scripts/pay.sh GET http://127.0.0.1:3000/api/skills/<id>/content
 
-The script refuses non-Tempo, non-charge, non-Moderato, non-pathUSD, zero,
-or above-$0.009 challenges before asking mppx to sign or transfer anything.
-Dry-run fetches and validates the challenge, then asks the pinned mppx binary
-to parse it without signing or sending an authorized retry.
+Defaults to --network testnet (Tempo Moderato chain 42431, pathUSD, max 9000 base units).
+Passing --network mainnet requires OBOE_MAINNET_CONFIRMED=true and targets Tempo Mainnet (chain 4217).
+Dry-run fetches and validates the challenge without signing or sending an authorized retry.
 EOF
 }
 
-if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-  usage
-  exit 0
+DRY_RUN=false
+NETWORK_MODE="testnet"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    --dry-run)
+      DRY_RUN=true
+      shift
+      ;;
+    --network)
+      NETWORK_MODE="${2:-}"
+      shift 2
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "Unknown flag: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+if [[ "$NETWORK_MODE" != "testnet" && "$NETWORK_MODE" != "mainnet" ]]; then
+  echo "Invalid --network value: $NETWORK_MODE (expected testnet or mainnet)." >&2
+  exit 2
 fi
 
-DRY_RUN=false
-if [[ "${1:-}" == "--dry-run" ]]; then
-  DRY_RUN=true
-  shift
+if [[ "$NETWORK_MODE" == "mainnet" ]]; then
+  if [[ "${OBOE_MAINNET_CONFIRMED:-}" != "true" ]]; then
+    echo "Refusing mainnet payment without OBOE_MAINNET_CONFIRMED=true." >&2
+    exit 2
+  fi
+  EXPECTED_CHAIN_ID="$MAINNET_CHAIN_ID"
+  DEFAULT_RPC_URL="https://rpc.tempo.xyz"
+  DEFAULT_MAX_AMOUNT="100000000"
+else
+  EXPECTED_CHAIN_ID="$MODERATO_CHAIN_ID"
+  DEFAULT_RPC_URL="https://rpc.moderato.tempo.xyz"
+  DEFAULT_MAX_AMOUNT="9000"
 fi
+
+RPC_URL="${OBOE_MPP_RPC_URL:-$DEFAULT_RPC_URL}"
+MAX_AMOUNT="${OBOE_MAX_PAYMENT_BASE_UNITS:-$DEFAULT_MAX_AMOUNT}"
 
 METHOD="${1:-}"
 URL="${2:-}"
@@ -129,14 +171,23 @@ CURRENCY=$(jq -r '.currency // empty | ascii_downcase' <<<"$REQUEST_JSON")
 RECIPIENT=$(jq -r '.recipient // empty | ascii_downcase' <<<"$REQUEST_JSON")
 AMOUNT=$(jq -r '.amount // empty' <<<"$REQUEST_JSON")
 
-if [[ "$CHAIN_ID" != "$MODERATO_CHAIN_ID" ]]; then
-  echo "Refusing chain $CHAIN_ID; expected Tempo Moderato ($MODERATO_CHAIN_ID)." >&2
+if [[ "$CHAIN_ID" != "$EXPECTED_CHAIN_ID" ]]; then
+  echo "Refusing chain $CHAIN_ID; expected Tempo $NETWORK_MODE ($EXPECTED_CHAIN_ID)." >&2
   exit 1
 fi
-if [[ "$CURRENCY" != "$MODERATO_PATH_USD" ]]; then
-  echo "Refusing token $CURRENCY; expected Moderato pathUSD." >&2
-  exit 1
+
+if [[ "$NETWORK_MODE" == "testnet" ]]; then
+  if [[ "$CURRENCY" != "$MODERATO_PATH_USD" ]]; then
+    echo "Refusing token $CURRENCY; expected Moderato pathUSD." >&2
+    exit 1
+  fi
+else
+  if [[ "$CURRENCY" != "$MAINNET_USDC_E" && "$CURRENCY" != "$MAINNET_PATH_USD" ]]; then
+    echo "Refusing token $CURRENCY; expected Tempo Mainnet USDC.e or pathUSD." >&2
+    exit 1
+  fi
 fi
+
 if [[ ! "$RECIPIENT" =~ ^0x[0-9a-f]{40}$ || "$RECIPIENT" == "0x0000000000000000000000000000000000000000" ]]; then
   echo "Refusing an invalid or zero recipient." >&2
   exit 1
@@ -145,17 +196,17 @@ if [[ "$RECIPIENT" != "$EXPECTED_RECIPIENT" ]]; then
   echo "Refusing recipient $RECIPIENT; expected configured escrow $EXPECTED_RECIPIENT." >&2
   exit 1
 fi
-if [[ ! "$AMOUNT" =~ ^[0-9]+$ || "$AMOUNT" -lt 1 || "$AMOUNT" -gt 9000 ]]; then
-  echo "Refusing amount $AMOUNT; MVP payments must be 1..9000 base units." >&2
+if [[ ! "$AMOUNT" =~ ^[0-9]+$ || "$AMOUNT" -lt 1 || "$AMOUNT" -gt "$MAX_AMOUNT" ]]; then
+  echo "Refusing amount $AMOUNT; $NETWORK_MODE payments must be 1..$MAX_AMOUNT base units." >&2
   exit 1
 fi
 
-echo "Verified Moderato challenge: $AMOUNT pathUSD base units to $RECIPIENT" >&2
+echo "Verified Tempo ($NETWORK_MODE) challenge: $AMOUNT base units ($CURRENCY) to $RECIPIENT" >&2
 
 if [[ "$DRY_RUN" == "true" ]]; then
   "$MPPX_BIN" sign \
     --account "$ACCOUNT" \
-    --rpc-url "$MODERATO_RPC_URL" \
+    --rpc-url "$RPC_URL" \
     --dry-run true \
     --challenge "$CHALLENGE" >/dev/null
   echo "Dry-run complete; no credential was signed and no authorized retry was sent." >&2
@@ -167,7 +218,7 @@ if [[ "${OBOE_ASSUME_YES:-false}" != "true" ]]; then
     echo "Interactive confirmation is required; set OBOE_ASSUME_YES=true only after reviewing the challenge." >&2
     exit 2
   fi
-  read -r -p "Type PAY to authorize this testnet transfer: " CONFIRMATION
+  read -r -p "Type PAY to authorize this $NETWORK_MODE transfer: " CONFIRMATION
   if [[ "$CONFIRMATION" != "PAY" ]]; then
     echo "Payment cancelled." >&2
     exit 1
@@ -176,7 +227,7 @@ fi
 
 if ! AUTHORIZATION=$("$MPPX_BIN" sign \
   --account "$ACCOUNT" \
-  --rpc-url "$MODERATO_RPC_URL" \
+  --rpc-url "$RPC_URL" \
   --challenge "$CHALLENGE"); then
   echo "mppx could not sign the verified challenge; no authorized retry was sent." >&2
   exit 1

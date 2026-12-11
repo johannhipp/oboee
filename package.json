@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:testnet": "OBOE_NETWORK_MODE=testnet node scripts/env-check.mjs --mode testnet && next dev",
+    "env:check": "node scripts/env-check.mjs",
     "build": "next build",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
@@ -15,14 +17,17 @@
   },
   "dependencies": {
     "@convex-dev/better-auth": "^0.12.5",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@x402/core": "^2.34.0",
+    "@x402/evm": "^2.34.0",
     "better-auth": "1.6.23",
     "convex": "^1.42.1",
-    "mppx": "^0.4.12",
+    "mppx": "^0.22.10",
     "next": "16.2.10",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "server-only": "^0.0.1",
-    "viem": "^2.54.6"
+    "viem": "^2.58.11"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",

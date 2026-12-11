@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+
+import { validateOboeEnv } from "./env-check.mjs";
+
+const baseValidTestnet = {
+  NEXT_PUBLIC_CONVEX_URL: "https://example.convex.cloud",
+  NEXT_PUBLIC_CONVEX_SITE_URL: "https://example.convex.site",
+  MPP_SECRET_KEY: "0123456789abcdef0123456789abcdef",
+  OBOE_SERVER_COMMAND_SECRET: "abcdef0123456789abcdef0123456789",
+  MPP_RECIPIENT_ESCROW_ADDRESS: "0x1111111111111111111111111111111111111111",
+  MPP_NETWORK: "tempo-moderato",
+  MPP_FUNDING_TOKEN_ADDRESS: "0x20c0000000000000000000000000000000000000",
+  X402_NETWORK: "eip155:84532",
+};
+
+describe("env-check validator", () => {
+  it("accepts a valid testnet configuration", () => {
+    const result = validateOboeEnv(baseValidTestnet, "testnet");
+    expect(result.errors).toEqual([]);
+  });
+
+  it("rejects mainnet without OBOE_MAINNET_CONFIRMED=true or with testnet tokens", () => {
+    const missingConfirm = validateOboeEnv(
+      {
+        ...baseValidTestnet,
+        OBOE_NETWORK_MODE: "mainnet",
+        MPP_NETWORK: "tempo-mainnet",
+        MPP_FUNDING_TOKEN_ADDRESS: "0x20c000000000000000000000b9537d11c60e8b50",
+        X402_NETWORK: "eip155:8453",
+      },
+      "mainnet",
+    );
+    expect(missingConfirm.errors).toContain(
+      "In mainnet mode, OBOE_MAINNET_CONFIRMED=true is required.",
+    );
+
+    const validMainnet = validateOboeEnv(
+      {
+        ...baseValidTestnet,
+        OBOE_NETWORK_MODE: "mainnet",
+        OBOE_MAINNET_CONFIRMED: "true",
+        MPP_NETWORK: "tempo-mainnet",
+        MPP_FUNDING_TOKEN_ADDRESS: "0x20c000000000000000000000b9537d11c60e8b50",
+        X402_NETWORK: "eip155:8453",
+        X402_FACILITATOR_API_KEY: "test-cdp-key",
+      },
+      "mainnet",
+    );
+    expect(validMainnet.errors).toEqual([]);
+  });
+});

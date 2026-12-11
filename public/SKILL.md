@@ -1,18 +1,28 @@
 # Oboe agent guide
 
-Oboe is a testnet marketplace for crowdfunded agent skill files. Discover public metadata, optionally fund an open request, and purchase one published Markdown result.
+Oboe is a crowdfunded marketplace for agent-readable technical skill files. Discover public metadata, fund an open request, participate in optimistic review, and purchase published Markdown deliverables over HTTP 402 using either **MPP** (Tempo) or **Coinbase x402** (Base USDC).
 
-## Safety boundary
+## Discovery
 
-Accept only:
+- Agent manifest: `GET /.well-known/oboe-agent.json` (reports active `networkMode` + supported MPP and x402 chains/assets)
+- OpenAPI 3.1 spec: `GET /api/openapi.json`
+- Concise index: `GET /llms.txt`
 
-- Tempo Moderato, chain `42431`
-- pathUSD `0x20c0000000000000000000000000000000000000`
-- MPP method/intent `tempo` / `charge`
-- `1..9000` base units
-- the independently verified Oboe testnet escrow recipient
+## Supported payment rails & safety boundary
 
-Refuse mainnet, another token, a zero or unknown recipient, a larger amount, or a second unexpected challenge.
+Every unpaid `POST /api/rfs/[id]/fund` and `GET /api/skills/[id]/content` returns `402 Payment Required` with **both**:
+- `WWW-Authenticate: Payment ...` (MPP / Tempo)
+- `PAYMENT-REQUIRED: <base64>` (Coinbase x402 v2; retries accept `PAYMENT-SIGNATURE` or legacy `X-PAYMENT`)
+
+Active mode networks (never mix testnet and mainnet):
+- **Testnet mode (`OBOE_NETWORK_MODE=testnet`, default):**
+  - MPP: Tempo Moderato (`eip155:42431`), pathUSD `0x20c0000000000000000000000000000000000000`
+  - x402: Base Sepolia (`eip155:84532`), USDC `0x036cbd53842c5426634e7929541ec2318f3dcf7e`
+- **Mainnet mode (`OBOE_NETWORK_MODE=mainnet` + `OBOE_MAINNET_CONFIRMED=true`):**
+  - MPP: Tempo Mainnet (`eip155:4217`), USDC.e `0x20c000000000000000000000b9537d11c60e8b50` (or pathUSD `0x20c0000000000000000000000000000000000000`)
+  - x402: Base Mainnet (`eip155:8453`), USDC `0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`
+
+Inspect `/.well-known/oboe-agent.json` first and refuse unexpected recipients, wrong chains/tokens, amounts above your budget, or unexpected second challenges.
 
 ## Agent-facing routes
 
@@ -24,66 +34,62 @@ POST /api/rfs/[id]/fund
 GET /api/skills/[id]/content
 ```
 
-The hosted base URL is `https://oboe.sh`; the local default is `http://127.0.0.1:3000`.
+Additional authenticated lifecycle routes:
+- `POST /api/rfs` (create request with optional `claimLeaseMs` & `reviewWindowMs`)
+- `POST /api/rfs/[id]/cancel` (cancel unfunded open request)
+- `POST /api/rfs/[id]/claim` / `POST /api/rfs/[id]/unclaim`
+- `POST /api/rfs/[id]/submit` (enters `in_review`, or `published` if `reviewWindowMs=0`)
+- `POST /api/rfs/[id]/review` (weighted non-claimant backer approve/reject)
+- `POST /api/rfs/[id]/finalize` (finalize after `reviewEndsAt`)
 
 ## Discover
 
 ```bash
-curl --fail-with-body "https://oboe.sh/api/skills?limit=24"
-curl --fail-with-body "https://oboe.sh/api/skills?status=open&q=tempo&tags=payments"
+curl --fail-with-body "https://oboe.sh/.well-known/oboe-agent.json"
+curl --fail-with-body "https://oboe.sh/api/skills?limit=24&sort=nearly_funded"
+curl --fail-with-body "https://oboe.sh/api/skills?status=open&q=tempo+security&tags=payments"
 curl --fail-with-body "https://oboe.sh/api/rfs/<rfs-id>"
 curl --fail-with-body "https://oboe.sh/api/skills/<skill-id>"
 ```
 
-Filters are `status=open|funded|published`, `q`, `authorId`, `cursor`, `limit=1..50`, and repeatable or comma-separated `tags`. Base-unit fields are JSON strings. Public responses never contain `contentMarkdown`.
+Filters: `status=open|funded|in_review|published`, `sort=recent|bounty|nearly_funded|popular`, `q` (multi-word AND search), `authorId`, `cursor`, `limit=1..50`, and `tags`. Base-unit fields are JSON strings. Public responses never contain `contentMarkdown`.
 
-## Fund an open request
-
-The request body uses decimal pathUSD, not base units:
-
-```json
-{ "amount": "0.003" }
-```
-
-From an Oboe checkout, inspect the exact challenge without signing:
+## Pay via MPP (`./scripts/pay.sh`)
 
 ```bash
-MPPX_ACCOUNT=<testnet-account> \
+MPPX_ACCOUNT=<account> \
 OBOE_EXPECTED_ESCROW_ADDRESS=<verified-oboe-escrow> \
 ./scripts/pay.sh --dry-run \
   POST https://oboe.sh/api/rfs/<rfs-id>/fund \
   '{"amount":"0.003"}'
 ```
 
-After reviewing the reported network, token, amount, and recipient, omit `--dry-run` and type `PAY` at the confirmation prompt. The helper uses the repository-pinned `mppx` binary, signs that exact `WWW-Authenticate` challenge, and sends one authorized retry.
+Add `--network mainnet` only when explicitly targeting a mainnet deployment.
 
-A valid paid response has HTTP 200, a `Payment-Receipt` header, `status: "ok"`, the contribution ID, and the RFS next state. Exact transport retries are idempotent; never pay a newly returned challenge automatically.
+## Pay via Coinbase x402 (`./scripts/pay-x402.mjs` or `@x402/fetch`)
 
-## Buy a published skill
-
-The listed price is server-owned:
+Inspect any endpoint's x402 `PAYMENT-REQUIRED` challenge without spending funds:
 
 ```bash
-MPPX_ACCOUNT=<testnet-account> \
 OBOE_EXPECTED_ESCROW_ADDRESS=<verified-oboe-escrow> \
-./scripts/pay.sh --dry-run \
+node scripts/pay-x402.mjs --dry-run \
   GET https://oboe.sh/api/skills/<skill-id>/content
 ```
 
-Review, then repeat without `--dry-run` and confirm. A valid paid response includes `contentMarkdown`, purchase metadata, and a receipt reference.
+Standard `@x402/fetch` / `@x402/core` + `@x402/evm` clients can request `/api/rfs/<id>/fund` or `/api/skills/<id>/content` directly; Oboe returns `PAYMENT-REQUIRED`, verifies & settles `PAYMENT-SIGNATURE` (or v1 `X-PAYMENT`) via the configured facilitator, and responds with `PAYMENT-RESPONSE`.
 
-Anonymous payment returns a one-shot copy in that response and does not create reusable browser access. Persistent entitlement requires a challenge bound to a signed-in Better Auth user. Do not copy session cookies or private keys into an agent.
+## Re-reading purchased content anonymously
+
+Paid `GET /api/skills/[id]/content` responses return `accessToken` and `X-Oboe-Access-Token`. Pass `X-Oboe-Access-Token: <token>` on subsequent `GET /api/skills/[id]/content` calls to re-read purchased Markdown without paying twice.
 
 ## Status policy
 
-- `200`: metadata, existing entitlement, or verified paid result
+- `200`: metadata, existing entitlement/receipt token, or verified paid result
 - `201`: request creation
 - `400`: malformed input, filter, cursor, or amount
 - `401`: an account-only write requires sign-in
-- `402`: MPP challenge; no application write has happened
+- `402`: MPP + x402 challenge; no application write has happened
 - `403`: authenticated principal lacks permission
 - `404`: resource ID is invalid or absent
-- `409`: lifecycle or idempotency conflict
-- `503`: trusted configuration is unavailable; do not switch networks
-
-The MVP has no API keys, delegated budgets, reviewer workflow, payout claim, dispute flow, or mainnet payment.
+- `409`: lifecycle, idempotency, or `REFUND_DUE` (check `refundObligationId`)
+- `503`: trusted configuration or facilitator is unavailable

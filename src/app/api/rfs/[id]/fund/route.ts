@@ -1,18 +1,23 @@
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 
 import { api } from "../../../../../../convex/_generated/api";
-import { problem, responseFromError, okWrite } from "@/lib/api/http";
+import { okWrite, problem, responseFromError } from "@/lib/api/http";
 import { parseFundRequest } from "@/lib/api/parsers";
-import { readVerifiedPayment } from "@/lib/api/payment";
 import { getToken } from "@/lib/auth-server";
-import { getMppx } from "@/lib/mpp";
+import { getActiveMaxPaymentBaseUnits } from "@/lib/mpp";
+import { handlePaidRequest } from "@/lib/payments/gateway";
 import { createSignedPaymentServerCommand } from "@/lib/server-command";
-import { isMvpPaymentBaseUnits } from "@/lib/tempo";
+import { isPaymentBaseUnitsWithinCap } from "@/lib/tempo";
 
 export const canAttemptFundingPayment = (
   rfsStatus: string,
   authorization: string | null,
-) => rfsStatus === "open" || /^Payment\s/i.test(authorization ?? "");
+  paymentSignature?: string | null,
+  legacyXPayment?: string | null,
+) =>
+  rfsStatus === "open" ||
+  /^Payment\s/i.test(authorization ?? "") ||
+  Boolean(paymentSignature?.trim() || legacyXPayment?.trim());
 
 export const preventClosedFundingChallenge = (
   rfsStatus: string,
@@ -31,10 +36,11 @@ export async function POST(
 ) {
   try {
     const body = await parseFundRequest(request.clone());
-    if (!isMvpPaymentBaseUnits(body.amountBaseUnits)) {
+    const maxBaseUnits = getActiveMaxPaymentBaseUnits();
+    if (!isPaymentBaseUnitsWithinCap(body.amountBaseUnits, maxBaseUnits)) {
       return problem(
         "INVALID_ARGUMENT",
-        "For MVP testing, amount must be 1..9000 base units.",
+        `Payment amount must be 1..${maxBaseUnits.toString()} base units.`,
         400,
       );
     }
@@ -52,6 +58,8 @@ export async function POST(
       !canAttemptFundingPayment(
         rfs.status,
         request.headers.get("Authorization"),
+        request.headers.get("PAYMENT-SIGNATURE"),
+        request.headers.get("X-PAYMENT"),
       )
     ) {
       return problem("INVALID_STATE", "RFS can only be funded while open.", 409);
@@ -64,52 +72,58 @@ export async function POST(
       );
     }
 
-    const paidHandler = getMppx().charge({
-      amount: body.amount,
+    const paymentResponse = await handlePaidRequest({
+      request,
+      amountDecimal: body.amount,
+      amountBaseUnits: body.amountBaseUnits,
       description: `Fund RFS ${id}`,
-      ...(viewerUserId ? { externalId: viewerUserId } : {}),
-    })(async (paidRequest: Request) => {
-      const payment = readVerifiedPayment(paidRequest);
-      const envelope = await createSignedPaymentServerCommand({
-        operation: "fund",
-        resourceId: id,
-        amountBaseUnits: payment.amountBaseUnits,
-        currencyAddress: payment.currencyAddress,
-        challengeId: payment.challengeId,
-        receiptReference: payment.receiptReference,
-        paymentProtocol: "mpp",
-        ...(payment.principalUserId
-          ? { principalUserId: payment.principalUserId }
-          : {}),
-      });
-      const result = await fetchMutation(
-        api.paymentIngress.record,
-        envelope,
-        convexOptions,
-      );
-      if (result.operation !== "fund") {
-        throw new Error("Payment ingress returned the wrong operation.");
-      }
-
-      if (result.outcome === "refund_due" || !result.contributionId) {
-        return problem(
-          "REFUND_DUE",
-          "Payment settled after funding closed; a refund obligation was recorded.",
-          409,
-          undefined,
-          {
-            refundObligationId: result.refundObligationId ?? null,
-            rfsNextState: result.rfsNextState,
-          },
+      ...(viewerUserId
+        ? { externalId: viewerUserId, principalUserId: viewerUserId }
+        : {}),
+      onVerified: async (payment) => {
+        const envelope = await createSignedPaymentServerCommand({
+          operation: "fund",
+          resourceId: id,
+          amountBaseUnits: payment.amountBaseUnits,
+          currencyAddress: payment.currencyAddress,
+          challengeId: payment.challengeId,
+          receiptReference: payment.receiptReference,
+          paymentProtocol: payment.paymentProtocol,
+          network: payment.network,
+          ...(payment.principalUserId
+            ? { principalUserId: payment.principalUserId }
+            : {}),
+        });
+        const result = await fetchMutation(
+          api.paymentIngress.record,
+          envelope,
+          convexOptions,
         );
-      }
+        if (result.operation !== "fund") {
+          throw new Error("Payment ingress returned the wrong operation.");
+        }
 
-      return okWrite("contribution", result.contributionId, result.rfsNextState, {
-        outcome: result.outcome,
-      });
+        if (result.outcome === "refund_due" || !result.contributionId) {
+          return problem(
+            "REFUND_DUE",
+            "Payment settled after funding closed; a refund obligation was recorded.",
+            409,
+            undefined,
+            {
+              refundObligationId: result.refundObligationId ?? null,
+              rfsNextState: result.rfsNextState,
+            },
+          );
+        }
+
+        return okWrite("contribution", result.contributionId, result.rfsNextState, {
+          outcome: result.outcome,
+          paymentProtocol: payment.paymentProtocol,
+          network: payment.network,
+        });
+      },
     });
 
-    const paymentResponse = await paidHandler(request);
     return preventClosedFundingChallenge(rfs.status, paymentResponse);
   } catch (error) {
     return responseFromError(error);

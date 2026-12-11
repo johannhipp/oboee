@@ -1,8 +1,10 @@
 import { ConvexError, v } from "convex/values";
 
 import { query, type MutationCtx } from "./_generated/server";
+import { isAllowedCurrencyForMode } from "../shared/domain/networks";
 import type { PaymentProtocol } from "../shared/domain/status";
 import { authComponent } from "./auth";
+import { getNetworkMode } from "./lib/env";
 import {
   assertPaymentEventCompatible,
   paymentIdempotencyConflict,
@@ -120,13 +122,19 @@ export const applyPurchasePayment = async (
       message: "Purchase amount must match the listed price.",
     });
   }
+  const networkMode = getNetworkMode();
   if (
-    !args.paymentProtocol &&
-    currencyAddress !== rfs.fundingTokenAddress
+    !isAllowedCurrencyForMode(
+      currencyAddress,
+      network,
+      args.paymentProtocol,
+      networkMode,
+    ) ||
+    (!args.paymentProtocol && currencyAddress !== rfs.fundingTokenAddress)
   ) {
     throw new ConvexError({
       code: "INVALID_CURRENCY",
-      message: "Purchase currency does not match the skill funding token.",
+      message: `Purchase currency is not valid for ${networkMode} mode.`,
     });
   }
 

@@ -1,6 +1,7 @@
 import { api } from "../../../../../../convex/_generated/api";
 import { fetchAuthMutation } from "@/lib/auth-server";
-import { isMvpPaymentBaseUnits } from "@/lib/tempo";
+import { getActiveMaxPaymentBaseUnits } from "@/lib/mpp";
+import { isPaymentBaseUnitsWithinCap } from "@/lib/tempo";
 import {
   okWrite,
   problem,
@@ -16,10 +17,11 @@ export async function POST(
   try {
     await requireAuthenticatedRoute();
     const body = await parseSubmitSkillRequest(request);
-    if (!isMvpPaymentBaseUnits(body.purchasePriceBaseUnits)) {
+    const maxBaseUnits = getActiveMaxPaymentBaseUnits();
+    if (!isPaymentBaseUnitsWithinCap(body.purchasePriceBaseUnits, maxBaseUnits)) {
       return problem(
         "INVALID_ARGUMENT",
-        "For MVP testing, purchasePriceBaseUnits must be 1..9000 base units.",
+        `purchasePriceBaseUnits must be 1..${maxBaseUnits.toString()} base units.`,
         400,
       );
     }

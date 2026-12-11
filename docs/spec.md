@@ -1,20 +1,18 @@
-# Oboe marketplace MVP contract
+# Oboe marketplace contract
 
 This document is the product and domain authority for the current implementation. The executable HTTP authority is `src/lib/api/contract.ts`.
 
 ## Scope
 
-Oboe lets demand fund a narrow agent-readable deliverable before it is written. The implemented surface is:
+Oboe lets demand fund a narrow agent-readable deliverable before it is written:
 
-- one bounded, paginated public marketplace projection for open/funded requests and published skill metadata
-- text, status, author, and normalized-tag filters
+- bounded, paginated public marketplace projection for `open`, `funded`, and `in_review` requests and `published` skill metadata (`cancelled` is excluded)
+- multi-term relevance-ranked search, tag/author/status filters, and `recent|bounty|nearly_funded|popular` sorting
 - email/password accounts through Better Auth
-- authenticated request creation, first-writer claiming, claimant-only submission, and automatic publication
-- Tempo Moderato MPP funding and fixed-price purchases
-- account grants for authors, eligible authenticated backers, and purchases bound to a stable account principal
-- one-shot content in the verified response for anonymous purchases
-- one validated future payout-destination preference per account
-- one immutable earnings store for funding and purchase accounting
+- authenticated request creation, bounded claim leases (`claimLeaseMs`), voluntary unclaim, unfunded cancellation, deliverable quality checks + SHA-256 hashing, and an optimistic review window (`reviewWindowMs`) with weighted non-claimant backer review and scheduled auto-finalization
+- dual HTTP 402 payment parity: **MPP** (Tempo Moderato / Tempo Mainnet) and **Coinbase x402** (Base Sepolia / Base Mainnet USDC)
+- zero-money-loss payment race reconciliation (`accepted_post_threshold` on `funded`, `refund_due` + `refundObligations` on `in_review`/`published`/`cancelled`)
+- cumulative backer unlocks, account grants, stateless `X-Oboe-Access-Token` receipt re-reads for anonymous buyers, and uncapped per-asset `earningEntries`
 
 Full `contentMarkdown` is never part of public catalog or detail metadata.
 
@@ -22,52 +20,31 @@ Full `contentMarkdown` is never part of public catalog or detail metadata.
 
 | Current state | Valid action | Result |
 |---|---|---|
+| `open` (0 funds) | author cancel | `cancelled` |
 | `open` | accepted contribution | `open` or `funded` |
-| `funded`, unclaimed | authenticated claim | `funded` with claimant |
-| `funded`, assigned | assigned claimant submits | `published` with skill |
-| `published` | entitled read or exact-price purchase | `published` |
+| `funded` | concurrent in-flight contribution | `funded` (`accepted_post_threshold`) |
+| `funded` (unclaimed or expired lease) | authenticated claim | `funded` with claimant & `claimExpiresAt` |
+| `funded` (active claimant) | unclaim | `funded` without claimant |
+| `funded` (active claimant) | submit deliverable | `in_review` (or `published` if `reviewWindowMs=0`) |
+| `in_review` | non-claimant weighted review / window expiry | `published` or rejected back to `funded` |
+| `published` | entitled read, receipt token, or exact-price purchase | `published` |
 
-Claimant assignment is orthogonal to status. There are no draft, submitted, fulfilled, cancelled, rejected, locked, paid, or claimed states in the MVP.
+## Payment boundary & network isolation
 
-## Payment boundary
-
-The only accepted network and currency are Tempo Moderato (chain `42431`) and pathUSD at `0x20c0000000000000000000000000000000000000`. Funding and purchase charges are `1..9000` base units.
+- **Testnet mode (`OBOE_NETWORK_MODE=testnet`, default):**
+  - MPP: Tempo Moderato (`eip155:42431`), `pathUSD` (`0x20c0000000000000000000000000000000000000`)
+  - x402: Base Sepolia (`eip155:84532`), `USDC` (`0x036cbd53842c5426634e7929541ec2318f3dcf7e`)
+  - Default max payment cap: `9000` base units (override via `OBOE_MAX_PAYMENT_BASE_UNITS`)
+- **Mainnet mode (`OBOE_NETWORK_MODE=mainnet` + `OBOE_MAINNET_CONFIRMED=true`):**
+  - MPP: Tempo Mainnet (`eip155:4217`), `USDC.e` (`0x20c000000000000000000000b9537d11c60e8b50`) or `pathUSD`
+  - x402: Base Mainnet (`eip155:8453`), `USDC` (`0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`)
+  - Default max payment cap: `100000000` base units ($100.00)
 
 The paid flow has two independent trust checks:
 
-1. Next.js verifies the MPP credential and extracts immutable payment facts.
-2. Next.js signs a canonical, 30-second server command. `paymentIngress.record` verifies its HMAC, lifetime, principal, resource, amount, token, and global challenge replay before an atomic domain write.
+1. The HTTP gateway verifies the MPP credential (`mppx`) or verifies & settles the x402 authorization (`PAYMENT-SIGNATURE` / `X-PAYMENT`) via the configured facilitator.
+2. The server signs a canonical 30-second `oboe-payment-v2` HMAC command including `paymentProtocol` and `network`. `paymentIngress.record` verifies HMAC, lifetime, principal, resource, amount, currency/network isolation, and global `paymentEvents` challenge replay before an atomic domain write.
 
-No browser receives the command signature or server secret. Contribution and purchase helpers are not public Convex mutations. Exact retries return the original result; changed reuse returns `IDEMPOTENCY_CONFLICT`.
+## Deferred scope (Group B)
 
-An anonymous purchase has no stable returning identity, creates no `accessGrants` row, and receives content only in that paid response. A command bound to a Better Auth user may create persistent account access.
-
-## Earnings and wallet semantics
-
-`earningEntries` is the sole accounting source. Each row has a stable funding or purchase source key, gross amount, floor-rounded one-percent platform fee, net amount, researcher, RFS, currency, and creation time. Source-key uniqueness makes retries idempotent.
-
-The dashboard sums these rows as `unsettledTestnetEarningsBaseUnits`. It does not call them paid, claimable, or settled. `payoutWallets` stores only a future destination preference; it is not proof of custody and no code transfers funds to it.
-
-## HTTP contract
-
-Every route, method, auth policy, MPP policy, and resource kind is declared in `src/lib/api/contract.ts` and checked against the Next.js route tree. Request parsers inspect raw JSON and query parameters once. Public DTO mappers select fields explicitly and serialize base units as decimal strings.
-
-Known domain errors map to stable 400/401/403/404/409/503 envelopes. Unknown errors are logged server-side with a correlation ID and return a generic message.
-
-## Runtime configuration
-
-- Next.js server settings are parsed in `src/lib/env/server.ts`.
-- Convex settings are parsed in `convex/lib/env.ts`.
-- Runtime-neutral Tempo constants and domain policies live in `shared/domain/`.
-- Missing trusted settings fail closed on the route that needs them; secrets never use a `NEXT_PUBLIC_` name.
-
-## Explicit non-goals
-
-- mainnet acceptance or automated creator settlement
-- claims, refunds, disputes, custody, or private-key storage in the browser
-- API keys, delegation, budgets, credential recovery, or wallet recovery
-- moderation, reviewer assignment, evidence scoring, approval gates, bonds, or slashing
-- reputation, rankings, ratings, versions, or update guarantees
-- admin consoles or production migration tooling beyond an explicitly reviewed operation
-
-Paid smoke tests are manual and testnet-only. Normal CI must never sign a credential or move funds.
+See `docs/roadmap.md`: automated on-chain disbursement, MPP session channels (`tempo.session`) & Stripe SPT rail, multi-evaluator staking/slashing, AP2 delegated mandates, and semantic vector search.
