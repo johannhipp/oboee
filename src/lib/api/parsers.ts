@@ -15,7 +15,7 @@ export type MarketplaceSortOption =
   | "nearly_funded"
   | "popular";
 
-export const readJsonObject = async (request: Request) => {
+export const readJsonObject = async (request: Pick<Request, "json">) => {
   let value: unknown;
   try {
     value = await request.json();
@@ -112,7 +112,7 @@ const requiredPositiveBaseUnits = (
   return parsed;
 };
 
-export const parseCreateRfsRequest = async (request: Request) => {
+export const parseCreateRfsRequest = async (request: Pick<Request, "json">) => {
   const body = await readJsonObject(request);
   const claimLeaseMs = optionalNonNegativeInteger(body, "claimLeaseMs");
   const reviewWindowMs = optionalNonNegativeInteger(body, "reviewWindowMs");
@@ -134,7 +134,7 @@ export const parseCreateRfsRequest = async (request: Request) => {
   };
 };
 
-export const parseSubmitSkillRequest = async (request: Request) => {
+export const parseSubmitSkillRequest = async (request: Pick<Request, "json">) => {
   const body = await readJsonObject(request);
   return {
     contentMarkdown: requiredString(body, "contentMarkdown"),
@@ -147,7 +147,7 @@ export const parseSubmitSkillRequest = async (request: Request) => {
   };
 };
 
-export const parseReviewRequest = async (request: Request) => {
+export const parseReviewRequest = async (request: Pick<Request, "json">) => {
   const body = await readJsonObject(request);
   const decision = requiredString(
     body,
@@ -168,7 +168,7 @@ export const parseReviewRequest = async (request: Request) => {
   };
 };
 
-export const parseFundRequest = async (request: Request) => {
+export const parseFundRequest = async (request: Pick<Request, "json">) => {
   const body = await readJsonObject(request);
   const amount = requiredString(
     body,
@@ -186,7 +186,7 @@ export const parseFundRequest = async (request: Request) => {
   return { amount, amountBaseUnits };
 };
 
-export const parseWalletRequest = async (request: Request) => {
+export const parseWalletRequest = async (request: Pick<Request, "json">) => {
   const body = await readJsonObject(request);
   return { walletAddress: requiredString(body, "walletAddress") };
 };
