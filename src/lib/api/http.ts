@@ -1,7 +1,12 @@
 import { ConvexError } from "convex/values";
 
 import { isAuthenticated } from "../auth-server";
-import { REQUEST_ID_HEADER, logEvent } from "../observability/logger";
+import {
+  REQUEST_ID_HEADER,
+  getOrCreateRequestId,
+  logEvent,
+  withRequestId,
+} from "../observability/logger";
 
 export type ResourceType =
   | "user"
@@ -52,6 +57,18 @@ export const ok = <TPayload extends JsonObject>(
     headers ? { status, headers } : { status },
   );
 
+const mergeDefaultHeader = (
+  headers: HeadersInit | undefined,
+  name: string,
+  value: string,
+) => {
+  const merged = new Headers(headers);
+  if (!merged.has(name)) {
+    merged.set(name, value);
+  }
+  return merged;
+};
+
 export const okWrite = <TExtras extends JsonObject = Record<string, never>>(
   resourceType: ResourceType,
   resourceId: string,
@@ -72,7 +89,7 @@ export const okWrite = <TExtras extends JsonObject = Record<string, never>>(
       nextState: string;
     } & TExtras,
     status,
-    headers,
+    mergeDefaultHeader(headers, "Cache-Control", "private, no-store"),
   );
 
 export const problem = (
@@ -91,7 +108,10 @@ export const problem = (
       ...(correlationId ? { correlationId } : {}),
       ...(extras ?? {}),
     },
-    headers ? { status, headers } : { status },
+    {
+      status,
+      headers: mergeDefaultHeader(headers, "Cache-Control", "no-store"),
+    },
   );
 
 const readStructuredError = (error: unknown) => {
@@ -202,5 +222,18 @@ export const responseFromError = (error: unknown, requestId?: string) => {
 export const requireAuthenticatedRoute = async () => {
   if (!(await isAuthenticated())) {
     throw new HttpProblem("UNAUTHORIZED", "Authentication required.", 401);
+  }
+};
+
+export const withApiRequestId = async (
+  request: Request,
+  handler: (requestId: string) => Promise<Response>,
+): Promise<Response> => {
+  const requestId = getOrCreateRequestId(request);
+  try {
+    const response = await handler(requestId);
+    return withRequestId(response, requestId);
+  } catch (error) {
+    return responseFromError(error, requestId);
   }
 };

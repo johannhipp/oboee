@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { HttpProblem, okWrite, problem, responseFromError } from "./http";
+import {
+  HttpProblem,
+  okWrite,
+  problem,
+  responseFromError,
+  withApiRequestId,
+} from "./http";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -20,6 +26,7 @@ describe("HTTP envelopes", () => {
     );
 
     expect(response.status).toBe(201);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     await expect(response.json()).resolves.toEqual({
       status: "ok",
       resourceType: "purchase",
@@ -33,6 +40,7 @@ describe("HTTP envelopes", () => {
   it("emits explicit problem envelopes", async () => {
     const response = problem("INVALID_ARGUMENT", "Bad input.", 422);
     expect(response.status).toBe(422);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
     await expect(response.json()).resolves.toEqual({
       status: "error",
       code: "INVALID_ARGUMENT",
@@ -76,5 +84,29 @@ describe("HTTP envelopes", () => {
     });
     expect(payload.correlationId).toEqual(expect.any(String));
     expect(JSON.stringify(payload)).not.toContain("password");
+  });
+
+  it("propagates or mints X-Request-Id for both success and error responses", async () => {
+    const okResponse = await withApiRequestId(
+      new Request("https://oboe.sh/api/rfs", {
+        headers: { "X-Request-Id": "req-incoming-42" },
+      }),
+      async (requestId) =>
+        okWrite("rfs", "rfs-1", "open", { echoedId: requestId }),
+    );
+    expect(okResponse.headers.get("X-Request-Id")).toBe("req-incoming-42");
+    await expect(okResponse.json()).resolves.toMatchObject({
+      echoedId: "req-incoming-42",
+    });
+
+    const errResponse = await withApiRequestId(
+      new Request("https://oboe.sh/api/rfs"),
+      async () => {
+        throw new HttpProblem("UNAUTHORIZED", "Sign in required.", 401);
+      },
+    );
+    expect(errResponse.status).toBe(401);
+    expect(errResponse.headers.get("X-Request-Id")).toBeTruthy();
+    expect(errResponse.headers.get("Cache-Control")).toBe("no-store");
   });
 });
