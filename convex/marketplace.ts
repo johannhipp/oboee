@@ -82,22 +82,37 @@ const tokenizeQuery = (rawQuery: string) =>
     .split(/\s+/)
     .filter(Boolean);
 
-const scoreSearch = (item: MarketplaceItem, tokens: string[]): number => {
+const scoreSearch = (
+  item: MarketplaceItem,
+  tokens: string[],
+  normalizedQuery: string,
+): number => {
   if (tokens.length === 0) {
     return 0;
   }
 
   const title = item.title.toLowerCase();
-  const tags = item.tags.join(" ").toLowerCase();
+  const normalizedTags = item.tags.map((tag) => tag.toLowerCase());
+  const tags = normalizedTags.join(" ");
   const summary = item.kind === "skill" ? item.summary.toLowerCase() : "";
   const description = item.description.toLowerCase();
   const scope = item.scope.toLowerCase();
 
-  let totalScore = 0;
+  let totalScore = normalizedQuery && title === normalizedQuery ? 10 : 0;
   for (const token of tokens) {
     let tokenScore = 0;
-    if (title.includes(token)) tokenScore += 5;
-    if (tags.includes(token)) tokenScore += 4;
+    if (title.includes(token)) {
+      tokenScore += 5;
+      if (title.startsWith(token)) {
+        tokenScore += 3;
+      }
+    }
+    if (tags.includes(token)) {
+      tokenScore += 4;
+      if (normalizedTags.includes(token)) {
+        tokenScore += 2;
+      }
+    }
     if (summary.includes(token)) tokenScore += 3;
     if (description.includes(token)) tokenScore += 2;
     if (scope.includes(token)) tokenScore += 1;
@@ -150,7 +165,7 @@ const itemFundingRatioBps = (item: MarketplaceItem): number => {
   }
   const bps =
     (item.currentAmountBaseUnits * BigInt(10_000)) / item.fundingThresholdBaseUnits;
-  return Number(bps);
+  return Number(bps > BigInt(10_000) ? BigInt(10_000) : bps);
 };
 
 const itemPopularity = (item: MarketplaceItem): number =>
@@ -179,6 +194,13 @@ const compareItems = (
       const ratioDiff = itemFundingRatioBps(right) - itemFundingRatioBps(left);
       if (ratioDiff !== 0) {
         return ratioDiff;
+      }
+      if (left.kind === "request" && right.kind === "request") {
+        const amountDiff =
+          right.currentAmountBaseUnits - left.currentAmountBaseUnits;
+        if (amountDiff !== BigInt(0)) {
+          return amountDiff > BigInt(0) ? 1 : -1;
+        }
       }
       break;
     }
@@ -222,6 +244,7 @@ export const list = query({
 
     const { limit, offset } = parsePagination(args.cursor, args.limit);
     const sort: MarketplaceSort = args.sort ?? "recent";
+    const normalizedQuery = (args.q ?? "").trim().toLowerCase();
     const queryTokens = tokenizeQuery(args.q ?? "");
     const requiredTags = normalizeTags(args.tags ?? []);
     const includeRequests =
@@ -235,21 +258,34 @@ export const list = query({
         ? []
         : [args.status]
       : (["open", "funded", "in_review"] as const);
-    const requestPages = includeRequests
-      ? await Promise.all(
-          requestStatuses.map((status) =>
-            ctx.db
+    const allowedRequestStatuses = new Set<string>(requestStatuses);
+    const requestPages = !includeRequests
+      ? []
+      : args.authorId
+        ? [
+            await ctx.db
               .query("rfs")
-              .withIndex("by_status", (query) => query.eq("status", status))
+              .withIndex("by_author", (query) =>
+                query.eq("authorUserId", args.authorId!),
+              )
               .order("desc")
               .take(MAX_SCAN_PER_KIND),
-          ),
-        )
-      : [];
+          ]
+        : await Promise.all(
+            requestStatuses.map((status) =>
+              ctx.db
+                .query("rfs")
+                .withIndex("by_status", (query) => query.eq("status", status))
+                .order("desc")
+                .take(MAX_SCAN_PER_KIND),
+            ),
+          );
     const requests: MarketplaceItem[] = requestPages
       .flat()
       .flatMap((rfs) =>
-        rfs.status === "published" || rfs.status === "cancelled"
+        rfs.status === "published" ||
+        rfs.status === "cancelled" ||
+        !allowedRequestStatuses.has(rfs.status)
           ? []
           : [
               {
@@ -287,35 +323,42 @@ export const list = query({
           .order("desc")
           .take(MAX_SCAN_PER_KIND)
       : [];
-    const skills = (
-      await Promise.all(
-        publishedSkills.map(async (skill): Promise<MarketplaceItem | null> => {
-          const rfs = await ctx.db.get(skill.rfsId);
-          if (!rfs) {
-            return null;
-          }
-          return {
-            kind: "skill",
-            itemId: skill._id,
-            rfsId: rfs._id,
-            skillId: skill._id,
-            detailHref: `/browse/${rfs._id}`,
-            status: "published",
-            authorUserId: skill.authorUserId,
-            authorLabel: authorLabel(skill.authorUserId),
-            title: rfs.title,
-            description: rfs.description,
-            scope: rfs.scope,
-            summary: skill.summary,
-            tags: skill.tags,
-            createdAt: skill._creationTime,
-            currencyAddress: rfs.fundingTokenAddress,
-            purchasePriceBaseUnits: skill.purchasePriceBaseUnits,
-            purchaseCount: skill.purchaseCount ?? 0,
-          };
-        }),
-      )
-    ).filter((item): item is MarketplaceItem => item !== null);
+    const uniqueSkillRfsIds = Array.from(
+      new Set(publishedSkills.map((skill) => skill.rfsId)),
+    );
+    const skillRfsDocs = await Promise.all(
+      uniqueSkillRfsIds.map((rfsId) => ctx.db.get(rfsId)),
+    );
+    const skillRfsById = new Map(
+      uniqueSkillRfsIds.map((rfsId, index) => [rfsId, skillRfsDocs[index]]),
+    );
+    const skills = publishedSkills.flatMap((skill): MarketplaceItem[] => {
+      const rfs = skillRfsById.get(skill.rfsId);
+      if (!rfs) {
+        return [];
+      }
+      return [
+        {
+          kind: "skill",
+          itemId: skill._id,
+          rfsId: rfs._id,
+          skillId: skill._id,
+          detailHref: `/browse/${rfs._id}`,
+          status: "published",
+          authorUserId: skill.authorUserId,
+          authorLabel: authorLabel(skill.authorUserId),
+          title: rfs.title,
+          description: rfs.description,
+          scope: rfs.scope,
+          summary: skill.summary,
+          tags: skill.tags,
+          createdAt: skill._creationTime,
+          currencyAddress: rfs.fundingTokenAddress,
+          purchasePriceBaseUnits: skill.purchasePriceBaseUnits,
+          purchaseCount: skill.purchaseCount ?? 0,
+        },
+      ];
+    });
 
     const scored = [...requests, ...skills]
       .flatMap((item) => {
@@ -328,7 +371,7 @@ export const list = query({
         ) {
           return [];
         }
-        const score = scoreSearch(item, queryTokens);
+        const score = scoreSearch(item, queryTokens, normalizedQuery);
         if (score < 0) {
           return [];
         }
