@@ -106,14 +106,16 @@ export const finalizePublication = async (
     if (contribution.status !== "accepted") {
       continue;
     }
-    const assetKey = `${contribution.currencyAddress.toLowerCase()}|${contribution.network ?? ""}|${contribution.paymentProtocol ?? ""}`;
+    const currencyAddress = contribution.currencyAddress.trim().toLowerCase();
+    const network = contribution.network?.trim().toLowerCase() || undefined;
+    const assetKey = `${currencyAddress}|${network ?? ""}|${contribution.paymentProtocol ?? ""}`;
     const currentAsset = earningsByAsset.get(assetKey);
     if (currentAsset) {
       currentAsset.grossAmountBaseUnits += contribution.amountBaseUnits;
     } else {
       earningsByAsset.set(assetKey, {
-        currencyAddress: contribution.currencyAddress.toLowerCase(),
-        ...(contribution.network ? { network: contribution.network } : {}),
+        currencyAddress,
+        ...(network ? { network } : {}),
         ...(contribution.paymentProtocol
           ? { paymentProtocol: contribution.paymentProtocol }
           : {}),
@@ -160,7 +162,7 @@ export const finalizePublication = async (
       : undefined;
   const singleDefaultAsset =
     Boolean(singleAsset) &&
-    singleAsset!.currencyAddress === rfs.fundingTokenAddress &&
+    singleAsset!.currencyAddress === rfs.fundingTokenAddress.trim().toLowerCase() &&
     !singleAsset!.network &&
     !singleAsset!.paymentProtocol;
 

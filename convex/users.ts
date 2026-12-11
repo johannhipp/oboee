@@ -1,7 +1,12 @@
 import { v } from "convex/values";
 
 import { mutation, query } from "./_generated/server";
-import { TEMPO_MODERATO_PATH_USD } from "../shared/domain/tempo";
+import {
+  BASE_SEPOLIA_CAIP2,
+  BASE_SEPOLIA_USDC,
+  TEMPO_MODERATO_CAIP2,
+  TEMPO_MODERATO_PATH_USD,
+} from "../shared/domain/networks";
 import { authComponent } from "./auth";
 import { requireAuthedUser } from "./lib/auth";
 import { paymentProtocolValidator, rfsStatusValidator } from "./lib/validators";
@@ -15,15 +20,15 @@ export const sumUnsettledTestnetEarningsBaseUnits = (
   }>,
 ) =>
   rows.reduce((sum, row) => {
-    const isTestnetRow =
-      row.network === undefined ||
-      row.network === "eip155:42431" ||
-      row.network === "eip155:84532";
-    const isDefaultOrTestnetCurrency =
-      row.currencyAddress === undefined ||
-      row.currencyAddress.toLowerCase() === TEMPO_MODERATO_PATH_USD ||
-      row.network === "eip155:84532";
-    return isTestnetRow && isDefaultOrTestnetCurrency
+    const network = row.network?.trim().toLowerCase();
+    const currency = row.currencyAddress?.trim().toLowerCase();
+    const isTempoModeratoTestnet =
+      (network === undefined || network === TEMPO_MODERATO_CAIP2) &&
+      (currency === undefined || currency === TEMPO_MODERATO_PATH_USD);
+    const isBaseSepoliaTestnet =
+      network === BASE_SEPOLIA_CAIP2 &&
+      (currency === undefined || currency === BASE_SEPOLIA_USDC);
+    return isTempoModeratoTestnet || isBaseSepoliaTestnet
       ? sum + row.netAmountBaseUnits
       : sum;
   }, BigInt(0));
@@ -53,8 +58,8 @@ export const aggregateEarningsByAsset = (
   >();
 
   for (const row of rows) {
-    const network = row.network ?? "eip155:42431";
-    const currencyAddress = row.currencyAddress.toLowerCase();
+    const network = row.network?.trim().toLowerCase() || TEMPO_MODERATO_CAIP2;
+    const currencyAddress = row.currencyAddress.trim().toLowerCase();
     const key = `${network}|${currencyAddress}|${row.paymentProtocol ?? ""}`;
     const count = row.entryCount ?? 1;
     const existing = groups.get(key);

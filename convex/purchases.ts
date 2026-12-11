@@ -86,8 +86,14 @@ export const applyPurchasePayment = async (
     const isExactRetry =
       existingChallenge.skillId === skillId &&
       existingChallenge.amountBaseUnits === args.amountBaseUnits &&
-      existingChallenge.currencyAddress === currencyAddress &&
-      existingChallenge.receiptReference.toLowerCase() === receiptReference &&
+      existingChallenge.currencyAddress.trim().toLowerCase() ===
+        currencyAddress &&
+      existingChallenge.receiptReference.trim().toLowerCase() ===
+        receiptReference &&
+      (network === undefined ||
+        existingChallenge.network?.trim().toLowerCase() === network) &&
+      (args.paymentProtocol === undefined ||
+        existingChallenge.paymentProtocol === args.paymentProtocol) &&
       principalMatches(existingChallenge, principal);
     if (!isExactRetry) {
       paymentIdempotencyConflict();

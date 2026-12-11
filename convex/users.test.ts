@@ -34,14 +34,34 @@ describe("payout wallet validation", () => {
       sumUnsettledTestnetEarningsBaseUnits([
         { netAmountBaseUnits: BigInt(990) },
         { netAmountBaseUnits: BigInt(495) },
+        {
+          network: "EIP155:84532",
+          currencyAddress: "0x036CBD53842C5426634E7929541EC2318F3DCF7E",
+          netAmountBaseUnits: BigInt(200),
+        },
+        {
+          network: "eip155:84532",
+          currencyAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          netAmountBaseUnits: BigInt(5_000),
+        },
+        {
+          network: "eip155:8453",
+          currencyAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          netAmountBaseUnits: BigInt(9_000),
+        },
+        {
+          network: "eip155:4217",
+          currencyAddress: "0x20c000000000000000000000b9537d11c60e8b50",
+          netAmountBaseUnits: BigInt(7_000),
+        },
       ]),
-    ).toBe(BigInt(1_485));
+    ).toBe(BigInt(1_685));
 
     expect(
       aggregateEarningsByAsset([
         {
           currencyAddress: "0x20C0000000000000000000000000000000000000",
-          network: "eip155:42431",
+          network: "EIP155:42431",
           grossAmountBaseUnits: BigInt(1_000),
           platformFeeBaseUnits: BigInt(10),
           netAmountBaseUnits: BigInt(990),

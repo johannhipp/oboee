@@ -901,4 +901,74 @@ describe("payment recording", () => {
       ),
     ).rejects.toThrow("IDEMPOTENCY_CONFLICT");
   });
+
+  it("rejects retrying legacy contribution and purchase challenges with mismatched network or protocol", async () => {
+    const t = convexTest({ schema, modules });
+    const rfsId = await insertRfs(t, { status: "published" });
+    const skillId = await t.run(async (ctx) =>
+      ctx.db.insert("skills", {
+        rfsId,
+        authorUserId: "author",
+        contentMarkdown: "# Full content",
+        summary: "Summary",
+        tags: ["test"],
+        purchasePriceBaseUnits: BigInt(50),
+        status: "published",
+      }),
+    );
+
+    const contribChallengeId = "legacy-contrib-challenge-1";
+    const purchaseChallengeId = "legacy-purchase-challenge-1";
+    await t.run(async (ctx) => {
+      await ctx.db.insert("contributions", {
+        rfsId,
+        backerUserId: "user-legacy",
+        amountBaseUnits: BigInt(100),
+        currencyAddress: TOKEN,
+        network: "eip155:42431",
+        paymentProtocol: "mpp",
+        challengeId: contribChallengeId,
+        receiptReference: `0x${"e1".repeat(32)}`,
+        status: "accepted",
+      });
+      await ctx.db.insert("purchases", {
+        skillId,
+        buyerUserId: "user-legacy",
+        amountBaseUnits: BigInt(50),
+        currencyAddress: TOKEN,
+        network: "eip155:42431",
+        paymentProtocol: "mpp",
+        challengeId: purchaseChallengeId,
+        receiptReference: `0x${"e2".repeat(32)}`,
+      });
+    });
+
+    await expect(
+      recordPayment(t, {
+        operation: "fund",
+        resourceId: rfsId,
+        amountBaseUnits: BigInt(100),
+        currencyAddress: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+        network: "eip155:84532",
+        paymentProtocol: "x402",
+        challengeId: contribChallengeId,
+        receiptReference: `0x${"e1".repeat(32)}`,
+        principalUserId: "user-legacy",
+      }),
+    ).rejects.toThrow("IDEMPOTENCY_CONFLICT");
+
+    await expect(
+      recordPayment(t, {
+        operation: "purchase",
+        resourceId: skillId,
+        amountBaseUnits: BigInt(50),
+        currencyAddress: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+        network: "eip155:84532",
+        paymentProtocol: "x402",
+        challengeId: purchaseChallengeId,
+        receiptReference: `0x${"e2".repeat(32)}`,
+        principalUserId: "user-legacy",
+      }),
+    ).rejects.toThrow("IDEMPOTENCY_CONFLICT");
+  });
 });

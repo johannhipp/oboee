@@ -435,4 +435,83 @@ describe("RFS lifecycle and anti-abuse algorithms", () => {
     expect(summary).toHaveLength(2);
     expect(summary.map((s) => s.paymentProtocol).sort()).toEqual(["mpp", "x402"]);
   });
+
+  it("aggregates mixed-case legacy contribution networks without colliding on funding source keys", async () => {
+    const t = convexTest({ schema, modules });
+    const t0 = 1_700_000_000_000;
+    const BASE_SEPOLIA_USDC = "0x036cbd53842c5426634e7929541ec2318f3dcf7e";
+
+    const { rfsId } = await t.run(async (ctx) => {
+      const created = await createRfsForUser(ctx, "author-legacy-case", {
+        title: "Mixed case network legacy RFS",
+        description: "Test description",
+        scope: "Test scope",
+        tags: ["security"],
+        fundingThresholdBaseUnits: BigInt(100),
+        minimumContributionBaseUnits: BigInt(50),
+        fundingTokenAddress: TOKEN,
+      });
+      await ctx.db.insert("contributions", {
+        rfsId: created.rfsId,
+        backerUserId: "backer-upper",
+        amountBaseUnits: BigInt(50),
+        currencyAddress: BASE_SEPOLIA_USDC.toUpperCase(),
+        network: "EIP155:84532",
+        paymentProtocol: "x402",
+        challengeId: "legacy-case-1",
+        receiptReference: `0x${"33".repeat(32)}`,
+        status: "accepted",
+      });
+      await ctx.db.insert("contributions", {
+        rfsId: created.rfsId,
+        backerUserId: "backer-lower",
+        amountBaseUnits: BigInt(50),
+        currencyAddress: BASE_SEPOLIA_USDC,
+        network: "eip155:84532",
+        paymentProtocol: "x402",
+        challengeId: "legacy-case-2",
+        receiptReference: `0x${"44".repeat(32)}`,
+        status: "accepted",
+      });
+      await ctx.db.patch(created.rfsId, {
+        currentAmountBaseUnits: BigInt(100),
+        status: "funded",
+      });
+      return created;
+    });
+
+    await t.run((ctx) => claimRfsForUser(ctx, "claimant-legacy-case", rfsId, t0));
+    await t.run((ctx) =>
+      submitRfsForUser(
+        ctx,
+        "claimant-legacy-case",
+        {
+          rfsId,
+          contentMarkdown: VALID_MARKDOWN,
+          summary: VALID_SUMMARY,
+          tags: ["security"],
+          purchasePriceBaseUnits: BigInt(50),
+        },
+        t0 + 100,
+      ),
+    );
+    const review = await t.run((ctx) =>
+      reviewRfsForUser(
+        ctx,
+        "backer-lower",
+        { rfsId, decision: "approve" },
+        t0 + 200,
+      ),
+    );
+    expect(review.nextState).toBe("published");
+
+    const entries = await t.run((ctx) => ctx.db.query("earningEntries").collect());
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      grossAmountBaseUnits: BigInt(100),
+      network: "eip155:84532",
+      currencyAddress: BASE_SEPOLIA_USDC,
+      paymentProtocol: "x402",
+    });
+  });
 });
