@@ -283,7 +283,7 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
         validAfter: string;
         validBefore: string;
         signature: string;
-        resourceUrl: string;
+        resourceUrl: string | null;
         signer: typeof OTHER_ACCOUNT;
         from: `0x${string}`;
       }> = {},
@@ -299,7 +299,13 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
       const payload = {
         x402Version: 2,
         accepted: challenge.requirements,
-        resource: { url: overrides.resourceUrl ?? "https://oboe.sh/api/rfs/123/fund" },
+        ...(overrides.resourceUrl === null
+          ? {}
+          : {
+              resource: {
+                url: overrides.resourceUrl ?? "https://oboe.sh/api/rfs/123/fund",
+              },
+            }),
         payload: {
           authorization: signed.authorization,
           signature: overrides.signature ?? signed.signature,
@@ -372,6 +378,18 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
         },
       ),
     ).rejects.toThrow("does not match");
+
+    // v2 payload omitting resource URL is rejected BEFORE hitting facilitator.
+    await expect(
+      verifyAndSettleX402Payment(await makeReq({ resourceUrl: null }), {
+        amountBaseUnits: BigInt(3000),
+        resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+        description: "Fund RFS 123",
+        config: testnetConfig,
+        fetchImpl: failIfCalled as typeof fetch,
+        nowMs: NOW_MS,
+      }),
+    ).rejects.toThrow("must include its resource URL");
 
     // Tampered principal binding rejected BEFORE hitting facilitator.
     await expect(
@@ -560,6 +578,7 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
     const badExtraHeader = Buffer.from(
       JSON.stringify({
         x402Version: 2,
+        resource: challenge.paymentRequired.resource,
         accepted: {
           ...challenge.requirements,
           extra: {
@@ -596,6 +615,7 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
     const oversizedSigHeader = Buffer.from(
       JSON.stringify({
         x402Version: 2,
+        resource: challenge.paymentRequired.resource,
         accepted: challenge.requirements,
         payload: {
           authorization: signed.authorization,

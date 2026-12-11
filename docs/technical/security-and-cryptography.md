@@ -49,7 +49,7 @@ All server-issued tokens use Web Crypto (`crypto.subtle`) HMAC-SHA256 with disti
 
 Before contacting the remote x402 facilitator (`/verify` then `/settle`), Oboe validates and recovers signatures locally:
 - **Exact requirement equality:** `scheme === "exact"`, normalized CAIP-2 `network`, `asset`, `payTo`, `amount`, and `authorization.to`/`value`.
-- **Endpoint binding:** If `resource.url` is present in v2 payloads, its `origin + pathname` must match the target API route.
+- **Endpoint binding:** x402 v2 payloads must include `resource.url`, and its `origin + pathname` must match the target API route.
 - **EIP-3009 format & clock bounds:** Valid nonzero `from`/`to` EVM addresses, non-trivial hex `nonce` (`>= 4` chars), valid hex `signature`, and `BigInt(validAfter) <= now + 30s < BigInt(validBefore)` (expired authorizations never reach `/verify`).
 - **Local EIP-712 `TransferWithAuthorization` verification (`viem` `verifyTypedData`):** Standard 65-byte EOA signatures (`0x` + 130 hex chars) are cryptographically verified locally against `(tokenName, tokenVersion, chainId, verifyingContract)` and 32-byte `nonce` BEFORE hitting the facilitator; spoofed signers fail immediately with `402 INVALID_CHALLENGE`.
 - **Facilitator transport & response schema:** `fetch(..., { redirect: "error" })` with 12-second `AbortController` timeout; verifies `isValid` boolean on `/verify`, `success === true`, `0x[0-9a-fA-F]{64}` transaction hash format, and settled `network === config.network` on `/settle` without reflecting raw facilitator error bodies to clients.
