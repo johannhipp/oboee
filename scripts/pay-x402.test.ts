@@ -15,6 +15,7 @@ const startMockServer = (
     status: number;
     headers?: Record<string, string>;
     body: unknown;
+    rawBody?: string;
   },
 ) =>
   new Promise<string>((resolve) => {
@@ -26,7 +27,7 @@ const startMockServer = (
         "Content-Type": "application/json",
         ...(result.headers ?? {}),
       });
-      res.end(JSON.stringify(result.body));
+      res.end(result.rawBody ?? JSON.stringify(result.body));
     });
     servers.push(server);
     server.listen(0, "127.0.0.1", () => {
@@ -85,6 +86,9 @@ describe("guarded x402 payment CLI", () => {
     });
 
     expect(result.stderr).toContain("Verified x402 (testnet eip155:84532)");
+    expect(result.stderr).toContain(
+      "1000 base units (0x036cbd53842c5426634e7929541ec2318f3dcf7e)",
+    );
     expect(result.stderr).toContain("Dry-run complete");
   });
 
@@ -206,7 +210,11 @@ describe("guarded x402 payment CLI", () => {
       return {
         status: 200,
         headers: paidHeaders,
-        body: { status: "ok", contentMarkdown: "# Unlocked Skill" },
+        body: {
+          status: "ok",
+          resourceId: "skill-1",
+          contentMarkdown: "# Unlocked Skill",
+        },
       };
     });
 
@@ -236,7 +244,175 @@ describe("guarded x402 payment CLI", () => {
     expect(result.stderr).toContain("PAYMENT-RESPONSE:");
     expect(JSON.parse(result.stdout)).toMatchObject({
       status: "ok",
+      resourceId: "skill-1",
       contentMarkdown: "# Unlocked Skill",
+    });
+  });
+
+  it("refuses 200 PAYMENT-RESPONSE retries without a valid Oboe application envelope", async () => {
+    const paymentRequired = Buffer.from(
+      JSON.stringify({
+        x402Version: 2,
+        resource: { url: "http://127.0.0.1/api/rfs/1/fund" },
+        accepts: [
+          {
+            scheme: "exact",
+            network: "eip155:84532",
+            amount: "1000",
+            asset: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+            payTo: ESCROW,
+            maxTimeoutSeconds: 300,
+            extra: {
+              name: "USDC",
+              version: "2",
+              assetTransferMethod: "eip3009",
+            },
+          },
+        ],
+      }),
+    ).toString("base64");
+    const settlementHeader = Buffer.from(
+      JSON.stringify({
+        success: true,
+        transaction: `0x${"cd".repeat(32)}`,
+        network: "eip155:84532",
+      }),
+    ).toString("base64");
+
+    const missingResourceServer = await startMockServer((req) => {
+      if (!req.headers["payment-signature"]) {
+        const challengeHeaders: Record<string, string> = {
+          "PAYMENT-REQUIRED": paymentRequired,
+        };
+        return {
+          status: 402,
+          headers: challengeHeaders,
+          body: { status: "payment_required" },
+        };
+      }
+      const paidHeaders: Record<string, string> = {
+        "PAYMENT-RESPONSE": settlementHeader,
+      };
+      return {
+        status: 200,
+        headers: paidHeaders,
+        body: { status: "ok" },
+      };
+    });
+
+    await expect(
+      execFileAsync(
+        "node",
+        [
+          script,
+          "POST",
+          `${missingResourceServer}/api/rfs/1/fund`,
+          '{"amountBaseUnits":"1000"}',
+        ],
+        {
+        env: {
+          ...process.env,
+          OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+          OBOE_ASSUME_YES: "true",
+          X402_PAYER_PRIVATE_KEY:
+            "0x1111111111111111111111111111111111111111111111111111111111111111",
+        },
+      }),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "Paid retry did not return a valid Oboe application result.",
+      ),
+    });
+
+    const nonJsonServer = await startMockServer((req) => {
+      if (!req.headers["payment-signature"]) {
+        const challengeHeaders: Record<string, string> = {
+          "PAYMENT-REQUIRED": paymentRequired,
+        };
+        return {
+          status: 402,
+          headers: challengeHeaders,
+          body: { status: "payment_required" },
+        };
+      }
+      const paidHeaders: Record<string, string> = {
+        "PAYMENT-RESPONSE": settlementHeader,
+      };
+      return {
+        status: 200,
+        headers: paidHeaders,
+        body: null,
+        rawBody: "not-json",
+      };
+    });
+
+    await expect(
+      execFileAsync(
+        "node",
+        [
+          script,
+          "POST",
+          `${nonJsonServer}/api/rfs/1/fund`,
+          '{"amountBaseUnits":"1000"}',
+        ],
+        {
+        env: {
+          ...process.env,
+          OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+          OBOE_ASSUME_YES: "true",
+          X402_PAYER_PRIVATE_KEY:
+            "0x1111111111111111111111111111111111111111111111111111111111111111",
+        },
+      }),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "Paid retry did not return a valid Oboe application result.",
+      ),
+    });
+
+    const validEnvelopeServer = await startMockServer((req) => {
+      if (!req.headers["payment-signature"]) {
+        const challengeHeaders: Record<string, string> = {
+          "PAYMENT-REQUIRED": paymentRequired,
+        };
+        return {
+          status: 402,
+          headers: challengeHeaders,
+          body: { status: "payment_required" },
+        };
+      }
+      const paidHeaders: Record<string, string> = {
+        "PAYMENT-RESPONSE": settlementHeader,
+      };
+      return {
+        status: 200,
+        headers: paidHeaders,
+        body: { status: "ok", resourceId: "rfs_123", nextState: "funded" },
+      };
+    });
+
+    const okResult = await execFileAsync(
+      "node",
+      [
+        script,
+        "POST",
+        `${validEnvelopeServer}/api/rfs/1/fund`,
+        '{"amountBaseUnits":"1000"}',
+      ],
+      {
+        env: {
+          ...process.env,
+          OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+          OBOE_ASSUME_YES: "true",
+          X402_PAYER_PRIVATE_KEY:
+            "0x1111111111111111111111111111111111111111111111111111111111111111",
+        },
+      },
+    );
+    expect(JSON.parse(okResult.stdout)).toEqual({
+      status: "ok",
+      resourceId: "rfs_123",
+      nextState: "funded",
     });
   });
 
