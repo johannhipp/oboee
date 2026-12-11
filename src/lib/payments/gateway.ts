@@ -1,4 +1,5 @@
 import { Challenge } from "mppx";
+import { payment as mppPayment } from "mppx/nextjs";
 import { Types as X402Types } from "mppx/x402";
 
 import type { PaymentProtocol } from "../../../shared/domain/status";
@@ -143,51 +144,55 @@ export const handlePaidRequest = async (input: {
     }
     const { instance: mppx, network: mppNetwork } = mppContext;
     let appCallbackInvoked = false;
-    const paidHandler = mppx.charge({
-      amount: input.amountDecimal,
-      description: input.description,
-      ...(input.externalId ? { externalId: input.externalId } : {}),
-    })(async (paidRequest: Request) => {
-      appCallbackInvoked = true;
-      const payment = readVerifiedPayment(paidRequest);
-      if (
-        payment.amountBaseUnits !== input.amountBaseUnits ||
-        payment.currencyAddress.toLowerCase() !==
-          mppNetwork.currency.toLowerCase()
-      ) {
-        logEvent("warn", "payment.failed", {
+    const paidHandler = mppPayment(
+      mppx.charge,
+      {
+        amount: input.amountDecimal,
+        description: input.description,
+        ...(input.externalId ? { externalId: input.externalId } : {}),
+      },
+      async (paidRequest: Request) => {
+        appCallbackInvoked = true;
+        const payment = readVerifiedPayment(paidRequest);
+        if (
+          payment.amountBaseUnits !== input.amountBaseUnits ||
+          payment.currencyAddress.toLowerCase() !==
+            mppNetwork.currency.toLowerCase()
+        ) {
+          logEvent("warn", "payment.failed", {
+            ...(input.requestId ? { requestId: input.requestId } : {}),
+            paymentProtocol: "mpp",
+            network: mppNetwork.caip2,
+            reason: "amount_or_currency_mismatch",
+          });
+          throw new HttpProblem(
+            "PAYMENT_MISMATCH",
+            "Verified MPP payment did not match expected amount or currency.",
+            402,
+          );
+        }
+        logEvent("info", "payment.verified", {
           ...(input.requestId ? { requestId: input.requestId } : {}),
           paymentProtocol: "mpp",
           network: mppNetwork.caip2,
-          reason: "amount_or_currency_mismatch",
+          amountBaseUnits: payment.amountBaseUnits,
+          durationMs: Date.now() - startedAt,
         });
-        throw new HttpProblem(
-          "PAYMENT_MISMATCH",
-          "Verified MPP payment did not match expected amount or currency.",
-          402,
-        );
-      }
-      logEvent("info", "payment.verified", {
-        ...(input.requestId ? { requestId: input.requestId } : {}),
-        paymentProtocol: "mpp",
-        network: mppNetwork.caip2,
-        amountBaseUnits: payment.amountBaseUnits,
-        durationMs: Date.now() - startedAt,
-      });
-      return input.onVerified({
-        amountBaseUnits: payment.amountBaseUnits,
-        currencyAddress: payment.currencyAddress,
-        challengeId: payment.challengeId,
-        receiptReference: payment.receiptReference,
-        ...(payment.principalUserId
-          ? { principalUserId: payment.principalUserId }
-          : input.principalUserId
-            ? { principalUserId: input.principalUserId }
-            : {}),
-        paymentProtocol: "mpp",
-        network: mppNetwork.caip2,
-      });
-    });
+        return input.onVerified({
+          amountBaseUnits: payment.amountBaseUnits,
+          currencyAddress: payment.currencyAddress,
+          challengeId: payment.challengeId,
+          receiptReference: payment.receiptReference,
+          ...(payment.principalUserId
+            ? { principalUserId: payment.principalUserId }
+            : input.principalUserId
+              ? { principalUserId: input.principalUserId }
+              : {}),
+          paymentProtocol: "mpp",
+          network: mppNetwork.caip2,
+        });
+      },
+    );
     const paidResponse = await paidHandler(input.request);
     if (!appCallbackInvoked && paidResponse.status >= 400) {
       logEvent("warn", "payment.failed", {

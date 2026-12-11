@@ -163,11 +163,10 @@ describe("Unified MPP + x402 payment gateway", () => {
 
     vi.spyOn(Mpp, "getMppxContextOptional").mockReturnValue({
       instance: {
-        charge:
-          () =>
-          (handler: (request: Request) => Promise<Response>) =>
-          (request: Request) =>
-            handler(request),
+        charge: () => async () => ({
+          status: "receipt",
+          withReceipt: async (res?: Response) => res ?? null,
+        }),
       } as unknown as ReturnType<typeof Mpp.getMppx>,
       network: {
         mode: "testnet",
