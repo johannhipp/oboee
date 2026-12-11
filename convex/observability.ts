@@ -2,7 +2,7 @@ import { v } from "convex/values";
 
 import { internalQuery, type QueryCtx } from "./_generated/server";
 import { RFS_STATUSES } from "../shared/domain/status";
-import { isClaimExpired } from "./lib/rfsDomain";
+import { canFinalizeReview, isClaimExpired } from "./lib/rfsDomain";
 import { paymentProtocolValidator } from "./lib/validators";
 
 const clampLimit = (limit: number | undefined) =>
@@ -30,6 +30,7 @@ export const getLedgerHealthImpl = async (
     cancelled: 0,
   };
   let staleClaimCount = 0;
+  let expiredReviewCount = 0;
 
   for (const [status, rows] of statusEntries) {
     rfsCounts[status] = rows.length;
@@ -37,6 +38,12 @@ export const getLedgerHealthImpl = async (
       for (const row of rows) {
         if (isClaimExpired(row, now)) {
           staleClaimCount += 1;
+        }
+      }
+    } else if (status === "in_review") {
+      for (const row of rows) {
+        if (canFinalizeReview(row, now)) {
+          expiredReviewCount += 1;
         }
       }
     }
@@ -84,6 +91,7 @@ export const getLedgerHealthImpl = async (
     checkedAt: now,
     rfsCounts,
     staleClaimCount,
+    expiredReviewCount,
     refundObligations: {
       pendingCount: pendingRefunds.length,
       resolvedCount: resolvedRefunds.length,
@@ -139,6 +147,27 @@ export const listStaleClaimsImpl = async (
     }));
 };
 
+export const listExpiredReviewsImpl = async (
+  ctx: QueryCtx,
+  now = Date.now(),
+  limit?: number,
+) => {
+  const max = clampLimit(limit);
+  const inReview = await ctx.db
+    .query("rfs")
+    .withIndex("by_status", (q) => q.eq("status", "in_review"))
+    .collect();
+
+  return inReview
+    .filter((row) => canFinalizeReview(row, now))
+    .slice(0, max)
+    .map((row) => ({
+      rfsId: row._id,
+      title: row.title,
+      reviewEndsAt: row.reviewEndsAt ?? null,
+    }));
+};
+
 export const getLedgerHealth = internalQuery({
   args: {},
   returns: v.object({
@@ -151,6 +180,7 @@ export const getLedgerHealth = internalQuery({
       cancelled: v.number(),
     }),
     staleClaimCount: v.number(),
+    expiredReviewCount: v.number(),
     refundObligations: v.object({
       pendingCount: v.number(),
       resolvedCount: v.number(),
@@ -202,4 +232,16 @@ export const listStaleClaims = internalQuery({
     }),
   ),
   handler: async (ctx, args) => listStaleClaimsImpl(ctx, Date.now(), args.limit),
+});
+
+export const listExpiredReviews = internalQuery({
+  args: { limit: v.optional(v.number()) },
+  returns: v.array(
+    v.object({
+      rfsId: v.id("rfs"),
+      title: v.string(),
+      reviewEndsAt: v.union(v.number(), v.null()),
+    }),
+  ),
+  handler: async (ctx, args) => listExpiredReviewsImpl(ctx, Date.now(), args.limit),
 });

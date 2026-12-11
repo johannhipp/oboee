@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { applyContributionPayment } from "./contributions";
 import {
   getLedgerHealthImpl,
+  listExpiredReviewsImpl,
   listPendingRefundObligationsImpl,
   listStaleClaimsImpl,
 } from "./observability";
@@ -21,7 +22,7 @@ describe("Convex internal observability queries", () => {
     const t0 = 1_700_000_000_000;
     const leaseMs = 60 * 60 * 1000;
 
-    const { staleRfsId } = await t.run(async (ctx) => {
+    const { staleRfsId, expiredReviewRfsId } = await t.run(async (ctx) => {
       const openReq = await createRfsForUser(ctx, "author-1", {
         title: "Open request",
         description: "Desc",
@@ -75,7 +76,22 @@ describe("Convex internal observability queries", () => {
         { kind: "user", userId: "backer-2" },
       );
 
-      return { staleRfsId: fundedReq.rfsId };
+      const expiredReviewRfsId = await ctx.db.insert("rfs", {
+        authorUserId: "author-1",
+        claimantUserId: "claimant-2",
+        title: "Expired review request",
+        description: "Desc",
+        scope: "Scope",
+        tags: ["security"],
+        fundingThresholdBaseUnits: BigInt(50),
+        minimumContributionBaseUnits: BigInt(10),
+        currentAmountBaseUnits: BigInt(50),
+        fundingTokenAddress: TOKEN,
+        status: "in_review",
+        reviewEndsAt: t0 + 1_000,
+      });
+
+      return { staleRfsId: fundedReq.rfsId, expiredReviewRfsId };
     });
 
     const health = await t.run((ctx) =>
@@ -84,11 +100,12 @@ describe("Convex internal observability queries", () => {
     expect(health.rfsCounts).toEqual({
       open: 0,
       funded: 1,
-      in_review: 0,
+      in_review: 1,
       published: 1,
       cancelled: 0,
     });
     expect(health.staleClaimCount).toBe(1);
+    expect(health.expiredReviewCount).toBe(1);
     expect(health.refundObligations).toEqual({
       pendingCount: 1,
       resolvedCount: 0,
@@ -126,5 +143,15 @@ describe("Convex internal observability queries", () => {
     );
     expect(staleClaims).toHaveLength(1);
     expect(staleClaims[0]?.rfsId).toBe(staleRfsId);
+
+    const expiredReviews = await t.run((ctx) =>
+      listExpiredReviewsImpl(ctx, t0 + leaseMs + 1, 10),
+    );
+    expect(expiredReviews).toHaveLength(1);
+    expect(expiredReviews[0]).toMatchObject({
+      rfsId: expiredReviewRfsId,
+      title: "Expired review request",
+      reviewEndsAt: t0 + 1_000,
+    });
   });
 });

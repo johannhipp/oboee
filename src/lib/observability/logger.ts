@@ -2,7 +2,9 @@ export const REQUEST_ID_HEADER = "X-Request-Id" as const;
 
 const VALID_REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{4,64}$/;
 const SENSITIVE_KEY_PATTERN =
-  /secret|token|key|password|authorization|cookie|signature|payment-signature|x-payment|private/i;
+  /secret|token|key|password|authorization|cookie|signature|payment-signature|x-payment|private|binding|credential|bearer|jwt|session|passphrase|mnemonic|seed/i;
+const CREDENTIAL_VALUE_PATTERN =
+  /\b(Bearer|Payment)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 const MAX_STRING_LENGTH = 512;
 const MAX_REDACTION_DEPTH = 5;
 
@@ -28,6 +30,16 @@ export const withRequestId = (response: Response, requestId: string): Response =
   });
 };
 
+const sanitizeLogString = (value: string) => {
+  const scrubbed = value.replace(
+    CREDENTIAL_VALUE_PATTERN,
+    (_match, scheme: string) => `${scheme} [REDACTED]`,
+  );
+  return scrubbed.length > MAX_STRING_LENGTH
+    ? `${scrubbed.slice(0, MAX_STRING_LENGTH)}...[truncated]`
+    : scrubbed;
+};
+
 export const redactLogFields = (value: unknown, depth = 0): unknown => {
   if (value === null || value === undefined) {
     return value;
@@ -36,9 +48,7 @@ export const redactLogFields = (value: unknown, depth = 0): unknown => {
     return value.toString();
   }
   if (typeof value === "string") {
-    return value.length > MAX_STRING_LENGTH
-      ? `${value.slice(0, MAX_STRING_LENGTH)}...[truncated]`
-      : value;
+    return sanitizeLogString(value);
   }
   if (typeof value === "number" || typeof value === "boolean") {
     return value;
@@ -46,10 +56,7 @@ export const redactLogFields = (value: unknown, depth = 0): unknown => {
   if (value instanceof Error) {
     return {
       name: value.name,
-      message:
-        value.message.length > MAX_STRING_LENGTH
-          ? `${value.message.slice(0, MAX_STRING_LENGTH)}...[truncated]`
-          : value.message,
+      message: sanitizeLogString(value.message),
     };
   }
   if (depth >= MAX_REDACTION_DEPTH) {
