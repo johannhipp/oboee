@@ -53,6 +53,32 @@ describe("contract-driven documentation", () => {
     expect(spec.paths["/api/skills/{id}/content"]).toBeDefined();
   });
 
+  it("advertises only enabled payment rails when MPP or x402 is disabled", () => {
+    const x402Only = buildOpenApiSpec(
+      "https://oboe.sh",
+      "0x20c0000000000000000000000000000000000000",
+      { mpp: false, x402: true },
+    );
+    const x402Fund = x402Only.paths["/api/rfs/{id}/fund"] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(x402Fund.post["x-payment-protocols"]).toEqual(["x402"]);
+    expect(x402Fund.post["x-payment-info"]).toBeUndefined();
+
+    const mppOnly = buildOpenApiSpec(
+      "https://oboe.sh",
+      "0x20c000000000000000000000b9537d11c60e8b50",
+      { mpp: true, x402: false },
+    );
+    const mppContent = mppOnly.paths["/api/skills/{id}/content"] as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(mppContent.get["x-payment-protocols"]).toEqual(["mpp"]);
+    expect(mppContent.get["x-payment-info"]).toBeDefined();
+  });
+
   it("keeps request examples complete", () => {
     for (const example of Object.values(API_REQUEST_EXAMPLES)) {
       expect(Object.keys(example.body).sort()).toEqual(

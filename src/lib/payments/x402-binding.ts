@@ -52,13 +52,31 @@ export const createX402BindingToken = async (input: {
   network: string;
   iat?: number;
 }): Promise<string> => {
+  const principalUserId = input.principalUserId.trim();
+  const resourcePath = input.resourcePath.trim();
+  const network = input.network.trim().toLowerCase();
+  if (!principalUserId || principalUserId.length > 256) {
+    throw new Error("x402 binding principalUserId is invalid.");
+  }
+  if (!resourcePath) {
+    throw new Error("x402 binding resourcePath is required.");
+  }
+  if (!network) {
+    throw new Error("x402 binding network is required.");
+  }
+  if (input.amountBaseUnits <= BigInt(0)) {
+    throw new Error("x402 binding amountBaseUnits must be positive.");
+  }
   const iat = input.iat ?? Date.now();
+  if (!Number.isSafeInteger(iat) || iat <= 0) {
+    throw new Error("x402 binding issued-at timestamp is invalid.");
+  }
   const payload: X402BindingPayload = {
     v: 1,
-    principalUserId: input.principalUserId.trim(),
+    principalUserId,
     resourcePath: input.resourcePath,
     amountBaseUnits: input.amountBaseUnits.toString(),
-    network: input.network.trim().toLowerCase(),
+    network,
     iat,
     exp: iat + X402_BINDING_TTL_MS,
   };
@@ -126,6 +144,7 @@ export const verifyX402BindingToken = async (
       typeof parsed.exp !== "number" ||
       !Number.isSafeInteger(parsed.iat) ||
       !Number.isSafeInteger(parsed.exp) ||
+      parsed.iat <= 0 ||
       parsed.iat > now + CLOCK_SKEW_MS ||
       parsed.exp <= now ||
       parsed.exp <= parsed.iat ||

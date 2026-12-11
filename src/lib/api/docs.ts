@@ -74,7 +74,14 @@ const toOpenApiPath = (path: string) => path.replace(/\[([^\]]+)\]/g, "{$1}");
 export const buildOpenApiSpec = (
   origin: string,
   mppCurrency: string = TEMPO_MODERATO_PATH_USD,
+  enabledProtocols?: { mpp?: boolean; x402?: boolean },
 ) => {
+  const mppEnabled = enabledProtocols?.mpp ?? true;
+  const x402Enabled = enabledProtocols?.x402 ?? true;
+  const paymentProtocols = [
+    ...(mppEnabled ? (["mpp"] as const) : []),
+    ...(x402Enabled ? (["x402"] as const) : []),
+  ];
   const paths: Record<string, Record<string, unknown>> = {};
 
   for (const route of API_ROUTE_CONTRACT) {
@@ -118,21 +125,25 @@ export const buildOpenApiSpec = (
         : {}),
       ...(route.payment !== "none"
         ? {
-            "x-payment-protocols": ["mpp", "x402"],
-            "x-payment-info": {
-              offers: [
-                {
-                  amount: null,
-                  currency: mppCurrency,
-                  description:
-                    route.operationId === "fundRfs"
-                      ? "Dynamic contribution amount supplied in the request body."
-                      : "Dynamic skill access price set by the skill owner.",
-                  intent: "charge",
-                  method: "tempo",
-                },
-              ],
-            },
+            "x-payment-protocols": paymentProtocols,
+            ...(mppEnabled
+              ? {
+                  "x-payment-info": {
+                    offers: [
+                      {
+                        amount: null,
+                        currency: mppCurrency,
+                        description:
+                          route.operationId === "fundRfs"
+                            ? "Dynamic contribution amount supplied in the request body."
+                            : "Dynamic skill access price set by the skill owner.",
+                        intent: "charge",
+                        method: "tempo",
+                      },
+                    ],
+                  },
+                }
+              : {}),
             responses: {
               "200": { description: "Verified result" },
               "402": {

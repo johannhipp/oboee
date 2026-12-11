@@ -14,8 +14,12 @@ export async function GET(request: Request) {
       rawToken && profile.mpp.allowedTokens.includes(rawToken)
         ? rawToken
         : profile.mpp.defaultToken;
+    const enabledProtocols = {
+      mpp: process.env.MPP_ENABLED?.trim().toLowerCase() !== "false",
+      x402: process.env.X402_ENABLED?.trim().toLowerCase() !== "false",
+    };
 
-    return Response.json(buildOpenApiSpec(origin, currency), {
+    return Response.json(buildOpenApiSpec(origin, currency, enabledProtocols), {
       headers: {
         "Cache-Control": "public, max-age=300",
       },
