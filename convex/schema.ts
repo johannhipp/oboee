@@ -26,7 +26,8 @@ export default defineSchema({
 
   skills: defineTable(skillFields)
     .index("by_rfs", ["rfsId"])
-    .index("by_status", ["status"]),
+    .index("by_status", ["status"])
+    .index("by_author_status", ["authorUserId", "status"]),
 
   purchases: defineTable(purchaseFields)
     .index("by_skill", ["skillId"])

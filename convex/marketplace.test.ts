@@ -215,4 +215,134 @@ describe("marketplace read model", () => {
       "Body mention only",
     ]);
   });
+
+  it("derives legacy request/skill popularity fallbacks when counters are omitted and indexes skills by authorId", async () => {
+    const t = convexTest({ schema, modules });
+    await t.run(async (ctx) => {
+      const legacyReqId = await ctx.db.insert("rfs", {
+        authorUserId: "author-legacy",
+        title: "Legacy request without backerCount",
+        description: "Legacy RFS",
+        scope: "Scope",
+        tags: ["legacy"],
+        fundingThresholdBaseUnits: BigInt(1_000),
+        minimumContributionBaseUnits: BigInt(10),
+        currentAmountBaseUnits: BigInt(20),
+        fundingTokenAddress: TOKEN,
+        status: "open",
+      });
+      await ctx.db.insert("contributions", {
+        rfsId: legacyReqId,
+        backerUserId: "backer-1",
+        amountBaseUnits: BigInt(10),
+        currencyAddress: TOKEN,
+        challengeId: "legacy-ch-1",
+        receiptReference: "0xlegacy1",
+        status: "accepted",
+      });
+      await ctx.db.insert("contributions", {
+        rfsId: legacyReqId,
+        backerUserId: "backer-2",
+        amountBaseUnits: BigInt(10),
+        currencyAddress: TOKEN,
+        challengeId: "legacy-ch-2",
+        receiptReference: "0xlegacy2",
+        status: "accepted",
+      });
+
+      await ctx.db.insert("rfs", {
+        authorUserId: "author-legacy",
+        title: "Zero backer request",
+        description: "Zero backers",
+        scope: "Scope",
+        tags: ["legacy"],
+        fundingThresholdBaseUnits: BigInt(1_000),
+        minimumContributionBaseUnits: BigInt(10),
+        currentAmountBaseUnits: BigInt(0),
+        backerCount: 0,
+        fundingTokenAddress: TOKEN,
+        status: "open",
+      });
+
+      const publishedRfsId = await ctx.db.insert("rfs", {
+        authorUserId: "requester-1",
+        title: "Legacy skill without purchaseCount",
+        description: "Published skill",
+        scope: "Scope",
+        tags: ["legacy"],
+        fundingThresholdBaseUnits: BigInt(1_000),
+        minimumContributionBaseUnits: BigInt(10),
+        currentAmountBaseUnits: BigInt(1_000),
+        backerCount: 1,
+        fundingTokenAddress: TOKEN,
+        status: "published",
+      });
+      const legacySkillId = await ctx.db.insert("skills", {
+        rfsId: publishedRfsId,
+        authorUserId: "author-legacy",
+        contentMarkdown: "# Legacy skill content\nLine 2\nLine 3",
+        summary: "Legacy published skill summary",
+        tags: ["legacy"],
+        purchasePriceBaseUnits: BigInt(500),
+        status: "published",
+      });
+      for (const idx of [1, 2, 3]) {
+        await ctx.db.insert("purchases", {
+          skillId: legacySkillId,
+          buyerUserId: `buyer-${idx}`,
+          amountBaseUnits: BigInt(500),
+          currencyAddress: TOKEN,
+          challengeId: `legacy-buy-${idx}`,
+          receiptReference: `0xbuy${idx}`,
+        });
+      }
+
+      const otherPublishedRfsId = await ctx.db.insert("rfs", {
+        authorUserId: "requester-2",
+        title: "Other author skill",
+        description: "Should be excluded by authorId filter",
+        scope: "Scope",
+        tags: ["legacy"],
+        fundingThresholdBaseUnits: BigInt(1_000),
+        minimumContributionBaseUnits: BigInt(10),
+        currentAmountBaseUnits: BigInt(1_000),
+        backerCount: 1,
+        fundingTokenAddress: TOKEN,
+        status: "published",
+      });
+      await ctx.db.insert("skills", {
+        rfsId: otherPublishedRfsId,
+        authorUserId: "author-other",
+        contentMarkdown: "# Other skill content\nLine 2\nLine 3",
+        summary: "Other published skill summary",
+        tags: ["legacy"],
+        purchasePriceBaseUnits: BigInt(500),
+        purchaseCount: 1,
+        status: "published",
+      });
+    });
+
+    const popularAuthor = await t.query(anyApi.marketplace.list, {
+      sort: "popular",
+      authorId: "author-legacy",
+    });
+    expect(
+      popularAuthor.items.map(
+        (item: {
+          title: string;
+          kind: string;
+          backerCount?: number;
+          purchaseCount?: number;
+        }) => ({
+          title: item.title,
+          kind: item.kind,
+          count: item.kind === "request" ? item.backerCount : item.purchaseCount,
+        }),
+      ),
+    ).toEqual([
+      { title: "Legacy skill without purchaseCount", kind: "skill", count: 3 },
+      { title: "Legacy request without backerCount", kind: "request", count: 2 },
+      { title: "Zero backer request", kind: "request", count: 0 },
+    ]);
+  });
 });
