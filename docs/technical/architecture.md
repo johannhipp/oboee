@@ -9,7 +9,7 @@ flowchart TB
   client[Browser / Agent Client] -->|HTTPS + X-Request-Id| worker[Cloudflare Worker - vinext/server/fetch-handler]
   worker -->|Better Auth cookies / JWT| auth[Convex Better Auth Component]
   worker -->|Unpaid 402: Dual Challenge| client
-  worker -->|MPP Credential| tempoRpc[Tempo RPC + Store.memory]
+  worker -->|MPP Credential| tempoRpc[Tempo RPC + MppxStore Durable Object]
   worker -->|x402 Signature| facilitator[x402 Facilitator /verify + /settle]
   worker -->|30s HMAC oboe-payment-v2| ingress[Convex mutation paymentIngress.record]
   ingress -->|Atomic TX| convexDb[(Convex Tables)]
@@ -26,12 +26,12 @@ flowchart TB
 Oboe builds with `vinext` and deploys to Cloudflare Workers exclusively through the `cf` CLI (no Wrangler config files):
 
 ```ts title="cloudflare.config.ts"
-// 1. Deployed worker runs vinext fetch-handler with nodejs_compat & Workers Logs enabled
+// 1. Deployed worker exports vinext fetch-handler + SQLite MppxStore Durable Object
 export default defineConfig({
   accountId: "f17f560a542d930a78879c1494aad951",
   worker: defineWorker({
     name: "oboe",
-    entrypoint: "vinext/server/fetch-handler",
+    entrypoint,
     compatibilityDate: "2026-12-11",
     compatibilityFlags: ["nodejs_compat"],
     observability: { enabled: true },
@@ -39,6 +39,10 @@ export default defineConfig({
       htmlHandling: "none",
       notFoundHandling: "none",
       runWorkerFirst: ["/*", "!/_next/static/*", "!/*/_next/static/*"],
+    },
+    exports: {
+      default: cfExports.worker(),
+      MppxStore: cfExports.durableObject({ storage: "sqlite" }),
     },
     env: { ASSETS: bindings.assets() },
   }),
@@ -51,7 +55,7 @@ Route registration is verified mechanically by `src/lib/api/contract.test.ts`, w
 
 Both `POST /api/rfs/[id]/fund` and `GET /api/skills/[id]/content` delegate challenge issuance and retry verification to `handlePaidRequest`, and `GET /api/openapi.json` publishes canonical MPP `x-payment-info` (`tempo` / `charge`, dynamic `amount: null`) + `x-service-info` discovery metadata for both endpoints:
 
-1. **Unpaid request:** Acquires `{ instance, network }` once via `getMppxContextOptional(realm)` (backed by a 16-entry realm LRU cache), serializes a Tempo charge (`mppx.challenge.tempo.charge(...)` + `Challenge.serialize()`) into `WWW-Authenticate`, and builds a Coinbase x402 v2 challenge (`buildX402Challenge(...)`) into `PAYMENT-REQUIRED` + optional `X-Oboe-Payment-Binding`. Either rail can be independently toggled off via `MPP_ENABLED=false` or `X402_ENABLED=false`.
+1. **Unpaid request:** Acquires `{ instance, network }` once via `getMppxContextOptional(realm, mppStore)` (backed by a 16-entry realm LRU cache and Cloudflare SQLite Durable Object `MppxStore` when running inside Workers, falling back to `Store.memory()` in local Node/Next dev), serializes a Tempo charge (`mppx.challenge.tempo.charge(...)` + `Challenge.serialize()`) into `WWW-Authenticate`, and builds a Coinbase x402 v2 challenge (`buildX402Challenge(...)`) into `PAYMENT-REQUIRED` + optional `X-Oboe-Payment-Binding`. Either rail can be independently toggled off via `MPP_ENABLED=false` or `X402_ENABLED=false`.
 2. **Paid retry:** Routes exclusively based on single-protocol header presence (`detectIncomingPaymentProtocol`), verifies and settles the payment via Tempo RPC (with explicit amount/currency cross-checking) or x402 facilitator (with local EIP-3009 recovery and strict settlement checks), and invokes `onVerified(payment)` to sign a 30-second HMAC envelope (`createSignedPaymentServerCommand`) for Convex.
 3. **Single-RTT Convex & Standardized API Wrapping:** Funding and purchase routes fetch `api.rfs.getFundingContext` / `api.purchases.getContentAccessContext` in one Convex round trip before touching the payment rails, and every route under `src/app/api/` runs inside `withApiRequestId` for uniform `X-Request-Id` propagation and safe error serialization.
 
