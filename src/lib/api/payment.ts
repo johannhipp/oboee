@@ -1,6 +1,8 @@
 import { Credential } from "mppx";
 import { keccak256 } from "viem";
 
+import { normalizeEvmAddress } from "../../../shared/domain/strings";
+
 export class PaymentCredentialError extends Error {
   readonly code = "INVALID_CHALLENGE";
 
@@ -9,6 +11,9 @@ export class PaymentCredentialError extends Error {
     this.name = "PaymentCredentialError";
   }
 }
+
+const MAX_UINT256 = (BigInt(1) << BigInt(256)) - BigInt(1);
+const MAX_SIGNED_TRANSACTION_LENGTH = 32_768;
 
 const requiredString = (value: unknown, message: string) => {
   if (typeof value !== "string" || !value.trim()) {
@@ -28,16 +33,44 @@ export const readVerifiedPayment = (request: Request) => {
     fields.amount,
     "Paid credential did not include an amount.",
   );
-  if (!/^\d+$/.test(amount)) {
-    throw new PaymentCredentialError("Paid credential amount was not in base units.");
+  if (!/^[1-9]\d{0,77}$/.test(amount) || BigInt(amount) > MAX_UINT256) {
+    throw new PaymentCredentialError(
+      "Paid credential amount was outside uint256 base units.",
+    );
   }
-  const currencyAddress = requiredString(
+  const rawCurrencyAddress = requiredString(
     fields.currency,
     "Paid credential did not include a currency.",
   );
+  const currencyAddress = normalizeEvmAddress(rawCurrencyAddress);
+  if (!currencyAddress) {
+    throw new PaymentCredentialError(
+      "Paid credential currency was not a nonzero EVM address.",
+    );
+  }
+  const challengeId = requiredString(
+    credential.challenge.id,
+    "Paid credential did not include a challenge identifier.",
+  );
+  if (challengeId.length > 256) {
+    throw new PaymentCredentialError(
+      "Paid credential challenge identifier was too long.",
+    );
+  }
+  const rawPrincipalUserId = fields.externalId;
+  if (
+    rawPrincipalUserId !== undefined &&
+    (typeof rawPrincipalUserId !== "string" ||
+      !rawPrincipalUserId.trim() ||
+      rawPrincipalUserId.trim().length > 256)
+  ) {
+    throw new PaymentCredentialError(
+      "Paid credential principal identifier was malformed.",
+    );
+  }
   const principalUserId =
-    typeof fields.externalId === "string" && fields.externalId.trim()
-      ? fields.externalId.trim()
+    typeof rawPrincipalUserId === "string"
+      ? rawPrincipalUserId.trim()
       : undefined;
 
   const payload: unknown = credential.payload;
@@ -50,16 +83,25 @@ export const readVerifiedPayment = (request: Request) => {
     receiptReference = requiredString(
       payloadFields.hash,
       "Paid credential did not include a transaction hash.",
-    )
-      .trim()
-      .toLowerCase();
+    ).trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(receiptReference)) {
+      throw new PaymentCredentialError(
+        "Paid credential transaction hash was malformed.",
+      );
+    }
+    receiptReference = receiptReference.toLowerCase();
   } else if (payloadFields.type === "transaction") {
     const signature = requiredString(
       payloadFields.signature,
       "Paid credential did not include a signed transaction.",
     );
-    if (!/^0x[0-9a-fA-F]+$/.test(signature) || signature.length % 2 !== 0) {
-      throw new PaymentCredentialError("Paid credential transaction was malformed.");
+    if (
+      signature.length > MAX_SIGNED_TRANSACTION_LENGTH ||
+      !/^0x(?:[0-9a-fA-F]{2})+$/.test(signature)
+    ) {
+      throw new PaymentCredentialError(
+        "Paid credential transaction was malformed.",
+      );
     }
     receiptReference = keccak256(signature as `0x${string}`).toLowerCase();
   } else {
@@ -68,7 +110,7 @@ export const readVerifiedPayment = (request: Request) => {
 
   return {
     amountBaseUnits: BigInt(amount),
-    challengeId: credential.challenge.id,
+    challengeId,
     currencyAddress,
     principalUserId,
     receiptReference,
