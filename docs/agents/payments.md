@@ -34,7 +34,7 @@ sequenceDiagram
 
 ### 1. Inspect Challenges Safely (`--dry-run`)
 
-Both helper scripts enforce `https://` for remote hosts (permitting `http://` only for loopback hosts such as `127.0.0.1` or `localhost`), refuse `3xx` redirects, decode the `402` challenge, verify chain/asset/recipient against `OBOE_EXPECTED_ESCROW_ADDRESS` and `OBOE_MAX_PAYMENT_BASE_UNITS` (`1..9000` testnet default, `1..100000000` mainnet default, capped at `MAX_CONVEX_INT64`), and verify both settlement headers and `{ status: "ok", resourceId }` application results when paying. In `--dry-run` mode they exit **without** signing or broadcasting anything:
+Both helper scripts enforce `https://` for remote hosts (permitting `http://` only for loopback hosts such as `127.0.0.1` or `localhost`), refuse `3xx` redirects, decode the `402` challenge, verify chain/asset/recipient against `OBOE_EXPECTED_ESCROW_ADDRESS` and `OBOE_MAX_PAYMENT_BASE_UNITS` (`1..9000` testnet default, `1..100000000` mainnet default, capped at `MAX_CONVEX_INT64`), cap x402 challenge `maxTimeoutSeconds` (`1..600s` in `scripts/pay-x402.mjs`), and verify both settlement headers and `{ status: "ok", resourceId }` application results when paying. In `--dry-run` mode they exit **without** signing or broadcasting anything:
 
 ```bash
 # Option A: Coinbase x402 dry-run (Base Sepolia USDC)

@@ -207,6 +207,16 @@ const main = async () => {
       `Refusing amount ${amount.toString()}; ${networkMode} cap is 1..${maxAmount.toString()}.`,
     );
   }
+  if (
+    matching.maxTimeoutSeconds !== undefined &&
+    (!Number.isInteger(matching.maxTimeoutSeconds) ||
+      matching.maxTimeoutSeconds < 1 ||
+      matching.maxTimeoutSeconds > 600)
+  ) {
+    throw new Error(
+      `Refusing x402 challenge maxTimeoutSeconds ${String(matching.maxTimeoutSeconds)}; must be 1..600 seconds.`,
+    );
+  }
 
   const headerBinding = firstResponse.headers.get("X-Oboe-Payment-Binding")?.trim();
   const effectiveBindingToken = bindingToken || headerBinding || "";
