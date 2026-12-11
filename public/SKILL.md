@@ -4,6 +4,7 @@ Oboe is a crowdfunded marketplace for agent-readable technical skill files. Disc
 
 ## Discovery
 
+- Health & readiness: `GET /api/health` (reports `networkMode` + safe rail readiness without secrets)
 - Agent manifest: `GET /.well-known/oboe-agent.json` (reports active `networkMode` + supported MPP and x402 chains/assets)
 - OpenAPI 3.1 spec: `GET /api/openapi.json`
 - Concise index: `GET /llms.txt`
@@ -13,6 +14,9 @@ Oboe is a crowdfunded marketplace for agent-readable technical skill files. Disc
 Every unpaid `POST /api/rfs/[id]/fund` and `GET /api/skills/[id]/content` returns `402 Payment Required` with **both**:
 - `WWW-Authenticate: Payment ...` (MPP / Tempo)
 - `PAYMENT-REQUIRED: <base64>` (Coinbase x402 v2; retries accept `PAYMENT-SIGNATURE` or legacy `X-PAYMENT`)
+- When initiating a flow as a signed-in user, `402` also emits signed account bindings (`externalId` for MPP; `extensions.oboeBinding` + `X-Oboe-Payment-Binding` for x402).
+
+Do **not** send both `Authorization: Payment` and `PAYMENT-SIGNATURE` / `X-PAYMENT` on the same request (`400 INVALID_PAYMENT_HEADERS`). Every API response carries `X-Request-Id` for trace correlation.
 
 Active mode networks (never mix testnet and mainnet):
 - **Testnet mode (`OBOE_NETWORK_MODE=testnet`, default):**
@@ -22,11 +26,12 @@ Active mode networks (never mix testnet and mainnet):
   - MPP: Tempo Mainnet (`eip155:4217`), USDC.e `0x20c000000000000000000000b9537d11c60e8b50` (or pathUSD `0x20c0000000000000000000000000000000000000`)
   - x402: Base Mainnet (`eip155:8453`), USDC `0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`
 
-Inspect `/.well-known/oboe-agent.json` first and refuse unexpected recipients, wrong chains/tokens, amounts above your budget, or unexpected second challenges.
+Inspect `/api/health` and `/.well-known/oboe-agent.json` first and refuse unexpected recipients, wrong chains/tokens, amounts above your budget, or unexpected second challenges.
 
 ## Agent-facing routes
 
 ```text
+GET /api/health
 GET /api/skills
 GET /api/rfs/[id]
 GET /api/skills/[id]
@@ -34,17 +39,18 @@ POST /api/rfs/[id]/fund
 GET /api/skills/[id]/content
 ```
 
-Additional authenticated lifecycle routes:
-- `POST /api/rfs` (create request with optional `claimLeaseMs` & `reviewWindowMs`)
-- `POST /api/rfs/[id]/cancel` (cancel unfunded open request)
-- `POST /api/rfs/[id]/claim` / `POST /api/rfs/[id]/unclaim`
-- `POST /api/rfs/[id]/submit` (enters `in_review`, or `published` if `reviewWindowMs=0`)
-- `POST /api/rfs/[id]/review` (weighted non-claimant backer approve/reject)
-- `POST /api/rfs/[id]/finalize` (finalize after `reviewEndsAt`)
+Additional lifecycle routes:
+- `POST /api/rfs` (authenticated: create request with optional `claimLeaseMs` & `reviewWindowMs`)
+- `POST /api/rfs/[id]/cancel` (authenticated author: cancel unfunded `open` request)
+- `POST /api/rfs/[id]/claim` / `POST /api/rfs/[id]/unclaim` (authenticated researcher lease lifecycle)
+- `POST /api/rfs/[id]/submit` (authenticated claimant: enters `in_review`, or `published` if `reviewWindowMs=0`)
+- `POST /api/rfs/[id]/review` (authenticated non-claimant backer approve/reject quorum)
+- `POST /api/rfs/[id]/finalize` (finalize `in_review` request after `reviewEndsAt`)
 
 ## Discover
 
 ```bash
+curl --fail-with-body "https://oboe.sh/api/health"
 curl --fail-with-body "https://oboe.sh/.well-known/oboe-agent.json"
 curl --fail-with-body "https://oboe.sh/api/skills?limit=24&sort=nearly_funded"
 curl --fail-with-body "https://oboe.sh/api/skills?status=open&q=tempo+security&tags=payments"
@@ -66,7 +72,7 @@ OBOE_EXPECTED_ESCROW_ADDRESS=<verified-oboe-escrow> \
 
 Add `--network mainnet` only when explicitly targeting a mainnet deployment.
 
-## Pay via Coinbase x402 (`./scripts/pay-x402.mjs` or `@x402/fetch`)
+## Pay via Coinbase x402 (`scripts/pay-x402.mjs` or `@x402/fetch`)
 
 Inspect any endpoint's x402 `PAYMENT-REQUIRED` challenge without spending funds:
 
@@ -76,20 +82,20 @@ node scripts/pay-x402.mjs --dry-run \
   GET https://oboe.sh/api/skills/<skill-id>/content
 ```
 
-Standard `@x402/fetch` / `@x402/core` + `@x402/evm` clients can request `/api/rfs/<id>/fund` or `/api/skills/<id>/content` directly; Oboe returns `PAYMENT-REQUIRED`, verifies & settles `PAYMENT-SIGNATURE` (or v1 `X-PAYMENT`) via the configured facilitator, and responds with `PAYMENT-RESPONSE`.
+Pass `--binding '<X-Oboe-Payment-Binding>'` when completing a browser-initiated x402 payment from CLI so the payment credits your signed-in account. Standard `@x402/fetch` / `@x402/core` + `@x402/evm` v2 clients preserve `extensions.oboeBinding` automatically.
 
 ## Re-reading purchased content anonymously
 
-Paid `GET /api/skills/[id]/content` responses return `accessToken` and `X-Oboe-Access-Token`. Pass `X-Oboe-Access-Token: <token>` on subsequent `GET /api/skills/[id]/content` calls to re-read purchased Markdown without paying twice.
+Paid `GET /api/skills/[id]/content` responses return `accessToken` and `X-Oboe-Access-Token` with `Cache-Control: private, no-store`. Pass `X-Oboe-Access-Token: <token>` on subsequent `GET /api/skills/[id]/content` calls to re-read purchased Markdown without paying twice.
 
 ## Status policy
 
-- `200`: metadata, existing entitlement/receipt token, or verified paid result
+- `200`: metadata, existing entitlement/receipt token, health status (`ok`/`degraded`), or verified paid result
 - `201`: request creation
-- `400`: malformed input, filter, cursor, or amount
+- `400`: malformed input, field limit exceeded, filter/cursor error, or dual payment headers (`INVALID_PAYMENT_HEADERS`)
 - `401`: an account-only write requires sign-in
-- `402`: MPP + x402 challenge; no application write has happened
+- `402`: MPP + x402 challenge or invalid/expired authorization/binding; no application write has happened
 - `403`: authenticated principal lacks permission
 - `404`: resource ID is invalid or absent
-- `409`: lifecycle, idempotency, or `REFUND_DUE` (check `refundObligationId`)
-- `503`: trusted configuration or facilitator is unavailable
+- `409`: lifecycle, `challengeId`/`receiptReference` idempotency conflict, or `REFUND_DUE` (check `refundObligationId`)
+- `503`: trusted configuration, `/api/health` critical config, or facilitator is unavailable
