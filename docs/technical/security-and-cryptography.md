@@ -59,7 +59,7 @@ Before contacting the remote x402 facilitator (`/verify` then `/settle`), Oboe v
 
 Every accepted payment and `refundObligation` writes a normalized row into `paymentEvents` indexed on **both**:
 - **`by_challengeId`:** Same `challengeId` with identical `(type, resourceId, amountBaseUnits, currencyAddress, receiptReference, network, paymentProtocol, principal)` succeeds idempotently (safe HTTP retry without double-crediting); any field mismatch throws `409 IDEMPOTENCY_CONFLICT`.
-- **`by_receiptReference`:** Normalized lowercase `receiptReference` (tx hash / signed-tx keccak256 digest) cannot be reused under a **different** `challengeId` on the same network (or without network), preventing cross-challenge replay of settled on-chain transfers.
+- **`by_receiptReference` & `by_receiptReferenceNormalized`:** Normalized lowercase `receiptReference` (`receiptReferenceNormalized`) cannot be reused under a **different** `challengeId` on the same network (or without network), preventing cross-challenge replay of settled on-chain transfers even across mixed-case legacy records (backfillable via `paymentIngress:backfillReceiptReferenceNormalized`).
 
 ### 4. Server Command, MPP Cross-Check & Principal Integrity (`serverCommand.ts`, `gateway.ts`, `paymentBoundary.ts`)
 

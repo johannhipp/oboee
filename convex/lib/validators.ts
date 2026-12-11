@@ -135,6 +135,7 @@ export const paymentEventFields = {
   resourceId: v.string(),
   challengeId: v.string(),
   receiptReference: v.string(),
+  receiptReferenceNormalized: v.optional(v.string()),
   amountBaseUnits: v.int64(),
   currencyAddress: v.string(),
   network: v.optional(v.string()),

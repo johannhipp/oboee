@@ -65,22 +65,24 @@ export const assertNoReceiptReplay = async (
 ) => {
   const normalizedReceipt = params.receiptReference.trim().toLowerCase();
   const normalizedNetwork = params.network?.trim().toLowerCase() || undefined;
-  const normalizedRows = await ctx.db
-    .query("paymentEvents")
-    .withIndex("by_receiptReference", (query) =>
-      query.eq("receiptReference", normalizedReceipt),
-    )
-    .collect();
-  const rawRows =
-    params.receiptReference !== normalizedReceipt
-      ? await ctx.db
-          .query("paymentEvents")
-          .withIndex("by_receiptReference", (query) =>
-            query.eq("receiptReference", params.receiptReference),
-          )
-          .collect()
-      : [];
-  const existingForReceipt = [...normalizedRows, ...rawRows];
+  const [normalizedRows, legacyRows] = await Promise.all([
+    ctx.db
+      .query("paymentEvents")
+      .withIndex("by_receiptReferenceNormalized", (query) =>
+        query.eq("receiptReferenceNormalized", normalizedReceipt),
+      )
+      .collect(),
+    ctx.db
+      .query("paymentEvents")
+      .withIndex("by_receiptReferenceNormalized", (query) =>
+        query.eq("receiptReferenceNormalized", undefined),
+      )
+      .collect(),
+  ]);
+  const matchingLegacyRows = legacyRows.filter(
+    (row) => row.receiptReference.trim().toLowerCase() === normalizedReceipt,
+  );
+  const existingForReceipt = [...normalizedRows, ...matchingLegacyRows];
 
   for (const existing of existingForReceipt) {
     if (existing.challengeId === params.challengeId) {

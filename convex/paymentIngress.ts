@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
 
-import { mutation } from "./_generated/server";
+import { internalMutation, mutation } from "./_generated/server";
 import { authComponent } from "./auth";
 import { applyContributionPayment } from "./contributions";
 import { resolveVerifiedPaymentPrincipal } from "./lib/paymentBoundary";
@@ -10,6 +11,40 @@ import {
 } from "./lib/serverCommand";
 import { paymentProtocolValidator, rfsStatusValidator } from "./lib/validators";
 import { applyPurchasePayment } from "./purchases";
+
+export const backfillReceiptReferenceNormalized = internalMutation({
+  args: { paginationOpts: paginationOptsValidator },
+  returns: v.object({
+    continueCursor: v.string(),
+    isDone: v.boolean(),
+    scanned: v.number(),
+    updated: v.number(),
+  }),
+  handler: async (ctx, { paginationOpts }) => {
+    const page = await ctx.db
+      .query("paymentEvents")
+      .order("asc")
+      .paginate(paginationOpts);
+    let updated = 0;
+
+    for (const event of page.page) {
+      const normalized = event.receiptReference.trim().toLowerCase();
+      if (event.receiptReferenceNormalized !== normalized) {
+        await ctx.db.patch(event._id, {
+          receiptReferenceNormalized: normalized,
+        });
+        updated += 1;
+      }
+    }
+
+    return {
+      continueCursor: page.continueCursor,
+      isDone: page.isDone,
+      scanned: page.page.length,
+      updated,
+    };
+  },
+});
 
 const paymentCommandValidator = v.object({
   operation: v.union(v.literal("fund"), v.literal("purchase")),

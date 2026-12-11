@@ -110,6 +110,9 @@ npx convex run observability:listStaleClaims '{"limit":25}'
 
 # 4. List in_review RFS requests whose review window has expired
 npx convex run observability:listExpiredReviews '{"limit":25}'
+
+# 5. Backfill canonical receiptReferenceNormalized keys on legacy paymentEvents rows
+npx convex run paymentIngress:backfillReceiptReferenceNormalized '{"paginationOpts":{"numItems":100,"cursor":null}}'
 ```
 
 ## Alerting Thresholds
