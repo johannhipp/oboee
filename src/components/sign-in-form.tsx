@@ -13,13 +13,23 @@ const inputStyle =
 const primaryButtonStyle =
   "bg-gray-900 text-white font-mono text-sm px-6 py-2 rounded-md disabled:opacity-60"
 
+const hasControlCharacter = (value: string) => {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 0x1f || code === 0x7f) {
+      return true
+    }
+  }
+  return false
+}
+
 export const resolveNextPath = (nextPath: string | null) => {
   if (
     !nextPath ||
     !nextPath.startsWith("/") ||
     nextPath.startsWith("//") ||
     nextPath.includes("\\") ||
-    /[\u0000-\u001f\u007f]/.test(nextPath)
+    hasControlCharacter(nextPath)
   ) {
     return "/me"
   }
