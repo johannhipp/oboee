@@ -142,7 +142,10 @@ const itemBountyValue = (item: MarketplaceItem): bigint =>
     : item.purchasePriceBaseUnits;
 
 const itemFundingRatioBps = (item: MarketplaceItem): number => {
-  if (item.kind !== "request" || item.fundingThresholdBaseUnits <= BigInt(0)) {
+  if (item.kind !== "request") {
+    return -2;
+  }
+  if (item.status !== "open" || item.fundingThresholdBaseUnits <= BigInt(0)) {
     return -1;
   }
   const bps =
