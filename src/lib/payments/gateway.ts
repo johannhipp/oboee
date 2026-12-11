@@ -31,12 +31,12 @@ export const detectIncomingPaymentProtocol = (
 ): PaymentProtocol | null => {
   const authorization = headers.get("Authorization");
   const hasMpp = Boolean(authorization && /^Payment\s/i.test(authorization));
-  const hasX402 = Boolean(
-    headers.get(X402Types.paymentSignatureHeader)?.trim() ||
-      headers.get(X402Types.legacyPaymentSignatureHeader)?.trim(),
+  const hasX402V2 = Boolean(headers.get(X402Types.paymentSignatureHeader)?.trim());
+  const hasX402V1 = Boolean(
+    headers.get(X402Types.legacyPaymentSignatureHeader)?.trim(),
   );
 
-  if (hasMpp && hasX402) {
+  if ((hasMpp && (hasX402V2 || hasX402V1)) || (hasX402V2 && hasX402V1)) {
     throw new HttpProblem(
       "INVALID_PAYMENT_HEADERS",
       "Send only one payment protocol header per request.",
@@ -47,7 +47,7 @@ export const detectIncomingPaymentProtocol = (
   if (hasMpp) {
     return "mpp";
   }
-  if (hasX402) {
+  if (hasX402V2 || hasX402V1) {
     return "x402";
   }
   return null;

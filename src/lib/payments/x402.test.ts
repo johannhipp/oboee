@@ -1,18 +1,24 @@
 import { Header as X402Header } from "mppx/x402";
+import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildX402Challenge, verifyAndSettleX402Payment } from "./x402";
 import { X402_BINDING_HEADER, createX402BindingToken } from "./x402-binding";
 
 const ESCROW = "0x1111111111111111111111111111111111111111" as const;
-const PAYER = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as const;
+const PAYER_ACCOUNT = privateKeyToAccount(
+  "0x1111111111111111111111111111111111111111111111111111111111111111",
+);
+const OTHER_ACCOUNT = privateKeyToAccount(
+  "0x2222222222222222222222222222222222222222222222222222222222222222",
+);
+const PAYER = PAYER_ACCOUNT.address;
 const BASE_SEPOLIA_USDC =
   "0x036cbd53842c5426634e7929541ec2318f3dcf7e" as const;
 const TX_HASH_1 = `0x${"a1".repeat(32)}` as const;
 const TX_HASH_2 = `0x${"b2".repeat(32)}` as const;
 const NONCE_1 = `0x${"01".repeat(32)}` as const;
 const NONCE_2 = `0x${"02".repeat(32)}` as const;
-const SIG_HEX = `0x${"ab".repeat(65)}` as const;
 
 const testnetConfig = {
   mode: "testnet" as const,
@@ -29,11 +35,67 @@ const testnetConfig = {
 const NOW_MS = 1_750_000_000_000;
 const NOW_SEC = Math.floor(NOW_MS / 1000);
 
+const signEip3009 = async (params: {
+  signer?: typeof PAYER_ACCOUNT;
+  from?: `0x${string}`;
+  to?: `0x${string}`;
+  value: string;
+  validAfter?: string;
+  validBefore?: string;
+  nonce?: `0x${string}`;
+}) => {
+  const signer = params.signer ?? PAYER_ACCOUNT;
+  const from = params.from ?? signer.address;
+  const to = params.to ?? ESCROW;
+  const validAfter = params.validAfter ?? "0";
+  const validBefore = params.validBefore ?? String(NOW_SEC + 300);
+  const nonce = params.nonce ?? NONCE_1;
+  const signature = await signer.signTypedData({
+    domain: {
+      name: testnetConfig.tokenName,
+      version: testnetConfig.tokenVersion,
+      chainId: testnetConfig.chainId,
+      verifyingContract: testnetConfig.asset,
+    },
+    types: {
+      TransferWithAuthorization: [
+        { name: "from", type: "address" },
+        { name: "to", type: "address" },
+        { name: "value", type: "uint256" },
+        { name: "validAfter", type: "uint256" },
+        { name: "validBefore", type: "uint256" },
+        { name: "nonce", type: "bytes32" },
+      ],
+    },
+    primaryType: "TransferWithAuthorization",
+    message: {
+      from,
+      to,
+      value: BigInt(params.value),
+      validAfter: BigInt(validAfter),
+      validBefore: BigInt(validBefore),
+      nonce,
+    },
+  });
+
+  return {
+    authorization: {
+      from,
+      to,
+      value: params.value,
+      validAfter,
+      validBefore,
+      nonce,
+    },
+    signature,
+  };
+};
+
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("Coinbase x402 v2/v1 parity & hardening", () => {
+describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
   it("encodes a valid PAYMENT-REQUIRED v2 challenge header with signed oboeBinding extension", async () => {
     vi.stubEnv("OBOE_SERVER_COMMAND_SECRET", "0123456789abcdef0123456789abcdef");
     const bindingToken = await createX402BindingToken({
@@ -69,7 +131,7 @@ describe("Coinbase x402 v2/v1 parity & hardening", () => {
     });
   });
 
-  it("verifies and settles valid v2 PAYMENT-SIGNATURE payloads and recovers principal binding", async () => {
+  it("verifies real EIP-3009 signature, settles via facilitator, and recovers principal binding", async () => {
     vi.stubEnv("OBOE_SERVER_COMMAND_SECRET", "0123456789abcdef0123456789abcdef");
     const bindingToken = await createX402BindingToken({
       principalUserId: "user-bound-1",
@@ -87,22 +149,13 @@ describe("Coinbase x402 v2/v1 parity & hardening", () => {
       principalBindingToken: bindingToken,
     })!;
 
+    const signed = await signEip3009({ value: "3000" });
     const signaturePayload = {
       x402Version: 2,
       accepted: challenge.requirements,
       resource: challenge.paymentRequired.resource,
       extensions: challenge.paymentRequired.extensions,
-      payload: {
-        authorization: {
-          from: PAYER,
-          to: ESCROW,
-          value: "3000",
-          validAfter: "0",
-          validBefore: String(NOW_SEC + 300),
-          nonce: NONCE_1,
-        },
-        signature: SIG_HEX,
-      },
+      payload: signed,
     };
     const encodedSig = Buffer.from(JSON.stringify(signaturePayload)).toString(
       "base64",
@@ -153,21 +206,12 @@ describe("Coinbase x402 v2/v1 parity & hardening", () => {
   });
 
   it("supports legacy v1 X-PAYMENT headers and rejects tampered recipient or amount", async () => {
+    const signedV1 = await signEip3009({ value: "5000", nonce: NONCE_2 });
     const v1Payload = {
       x402Version: 1,
       scheme: "exact",
       network: "base-sepolia",
-      payload: {
-        authorization: {
-          from: PAYER,
-          to: ESCROW,
-          value: "5000",
-          validAfter: "0",
-          validBefore: String(NOW_SEC + 300),
-          nonce: NONCE_2,
-        },
-        signature: SIG_HEX,
-      },
+      payload: signedV1,
     };
 
     const mockFetch = vi.fn(async (url: string | URL | Request) => {
@@ -225,7 +269,7 @@ describe("Coinbase x402 v2/v1 parity & hardening", () => {
     ).rejects.toThrow("recipient");
   });
 
-  it("rejects expired authorizations, invalid signatures, resource URL mismatches, bad bindings, and wrong settle networks", async () => {
+  it("rejects spoofed EIP-3009 signatures, expired windows, resource mismatches, bad bindings, and wrong settle networks", async () => {
     vi.stubEnv("OBOE_SERVER_COMMAND_SECRET", "0123456789abcdef0123456789abcdef");
     const challenge = buildX402Challenge({
       amountBaseUnits: BigInt(3000),
@@ -234,29 +278,31 @@ describe("Coinbase x402 v2/v1 parity & hardening", () => {
       config: testnetConfig,
     })!;
 
-    const makeReq = (
+    const makeReq = async (
       overrides: Partial<{
         validAfter: string;
         validBefore: string;
         signature: string;
         resourceUrl: string;
+        signer: typeof OTHER_ACCOUNT;
+        from: `0x${string}`;
       }> = {},
       headers: Record<string, string> = {},
     ) => {
+      const signed = await signEip3009({
+        signer: overrides.signer ?? PAYER_ACCOUNT,
+        from: overrides.from ?? PAYER,
+        value: "3000",
+        validAfter: overrides.validAfter,
+        validBefore: overrides.validBefore,
+      });
       const payload = {
         x402Version: 2,
         accepted: challenge.requirements,
         resource: { url: overrides.resourceUrl ?? "https://oboe.sh/api/rfs/123/fund" },
         payload: {
-          authorization: {
-            from: PAYER,
-            to: ESCROW,
-            value: "3000",
-            validAfter: overrides.validAfter ?? "0",
-            validBefore: overrides.validBefore ?? String(NOW_SEC + 300),
-            nonce: NONCE_1,
-          },
-          signature: overrides.signature ?? SIG_HEX,
+          authorization: signed.authorization,
+          signature: overrides.signature ?? signed.signature,
         },
       };
       return new Request("https://oboe.sh/api/rfs/123/fund", {
@@ -270,21 +316,39 @@ describe("Coinbase x402 v2/v1 parity & hardening", () => {
 
     const failIfCalled = vi.fn(async () => new Response("should not call"));
 
+    // Signature by OTHER_ACCOUNT claiming from=PAYER rejected locally BEFORE facilitator!
+    await expect(
+      verifyAndSettleX402Payment(
+        await makeReq({ signer: OTHER_ACCOUNT, from: PAYER }),
+        {
+          amountBaseUnits: BigInt(3000),
+          resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+          description: "Fund RFS 123",
+          config: testnetConfig,
+          fetchImpl: failIfCalled as typeof fetch,
+          nowMs: NOW_MS,
+        },
+      ),
+    ).rejects.toThrow("does not match payer");
+
     // Expired EIP-3009 authorization rejected BEFORE hitting facilitator.
     await expect(
-      verifyAndSettleX402Payment(makeReq({ validBefore: String(NOW_SEC - 10) }), {
-        amountBaseUnits: BigInt(3000),
-        resourceUrl: "https://oboe.sh/api/rfs/123/fund",
-        description: "Fund RFS 123",
-        config: testnetConfig,
-        fetchImpl: failIfCalled as typeof fetch,
-        nowMs: NOW_MS,
-      }),
+      verifyAndSettleX402Payment(
+        await makeReq({ validBefore: String(NOW_SEC - 10) }),
+        {
+          amountBaseUnits: BigInt(3000),
+          resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+          description: "Fund RFS 123",
+          config: testnetConfig,
+          fetchImpl: failIfCalled as typeof fetch,
+          nowMs: NOW_MS,
+        },
+      ),
     ).rejects.toThrow("expired");
 
-    // Non-hex signature rejected BEFORE hitting facilitator.
+    // Malformed signature rejected BEFORE hitting facilitator.
     await expect(
-      verifyAndSettleX402Payment(makeReq({ signature: "not-hex" }), {
+      verifyAndSettleX402Payment(await makeReq({ signature: "not-hex" }), {
         amountBaseUnits: BigInt(3000),
         resourceUrl: "https://oboe.sh/api/rfs/123/fund",
         description: "Fund RFS 123",
@@ -292,12 +356,12 @@ describe("Coinbase x402 v2/v1 parity & hardening", () => {
         fetchImpl: failIfCalled as typeof fetch,
         nowMs: NOW_MS,
       }),
-    ).rejects.toThrow("hex string");
+    ).rejects.toThrow("valid hex signature");
 
     // Resource endpoint mismatch rejected BEFORE hitting facilitator.
     await expect(
       verifyAndSettleX402Payment(
-        makeReq({ resourceUrl: "https://oboe.sh/api/rfs/other/fund" }),
+        await makeReq({ resourceUrl: "https://oboe.sh/api/rfs/other/fund" }),
         {
           amountBaseUnits: BigInt(3000),
           resourceUrl: "https://oboe.sh/api/rfs/123/fund",
@@ -312,7 +376,7 @@ describe("Coinbase x402 v2/v1 parity & hardening", () => {
     // Tampered principal binding rejected BEFORE hitting facilitator.
     await expect(
       verifyAndSettleX402Payment(
-        makeReq({}, { [X402_BINDING_HEADER]: "tampered.token" }),
+        await makeReq({}, { [X402_BINDING_HEADER]: "tampered.token" }),
         {
           amountBaseUnits: BigInt(3000),
           resourceUrl: "https://oboe.sh/api/rfs/123/fund",
@@ -326,7 +390,7 @@ describe("Coinbase x402 v2/v1 parity & hardening", () => {
 
     expect(failIfCalled).not.toHaveBeenCalled();
 
-    // Facilitator claiming settlement on Base mainnet while server expects Base Sepolia is rejected.
+    // Facilitator claiming settlement on Base mainnet while expecting Base Sepolia is rejected.
     const wrongNetFetch = vi.fn(async (url: string | URL | Request) => {
       if (String(url).endsWith("/verify")) {
         return Response.json({ isValid: true });
@@ -339,7 +403,7 @@ describe("Coinbase x402 v2/v1 parity & hardening", () => {
     });
 
     await expect(
-      verifyAndSettleX402Payment(makeReq(), {
+      verifyAndSettleX402Payment(await makeReq(), {
         amountBaseUnits: BigInt(3000),
         resourceUrl: "https://oboe.sh/api/rfs/123/fund",
         description: "Fund RFS 123",

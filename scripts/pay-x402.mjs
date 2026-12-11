@@ -89,8 +89,16 @@ const main = async () => {
     throw new Error("METHOD must be GET or POST.");
   }
   const parsedUrl = new URL(url);
-  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-    throw new Error("URL must be HTTP or HTTPS.");
+  const isLoopback = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(
+    parsedUrl.hostname,
+  );
+  if (
+    parsedUrl.protocol !== "https:" &&
+    !(parsedUrl.protocol === "http:" && isLoopback)
+  ) {
+    throw new Error(
+      "URL must use HTTPS (plain HTTP is permitted only for localhost or 127.0.0.1).",
+    );
   }
   if (method === "POST" && !body) {
     throw new Error("POST requires a JSON_BODY.");

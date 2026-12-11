@@ -239,4 +239,22 @@ describe("guarded x402 payment CLI", () => {
       contentMarkdown: "# Unlocked Skill",
     });
   });
+
+  it("refuses remote plaintext HTTP URLs before issuing requests", async () => {
+    await expect(
+      execFileAsync("node", [
+        script,
+        "--dry-run",
+        "GET",
+        "http://example.com/api/skills/1/content",
+      ], {
+        env: {
+          ...process.env,
+          OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+        },
+      }),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("URL must use HTTPS"),
+    });
+  });
 });

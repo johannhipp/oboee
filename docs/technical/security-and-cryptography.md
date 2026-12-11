@@ -35,24 +35,25 @@ All server-issued tokens use Web Crypto (`crypto.subtle`) HMAC-SHA256 with disti
 | Purpose | Domain Prefix | Lifetime & Verified Claims | Source |
 |---|---|---|---|
 | HTTP -> Convex settlement ingress | `oboe-payment-v2` canonical array | `issuedAt`, `expiresAt` (`<= 60s` max, `30s` issued), `nonce` (`16..128` chars), `operation`, `resourceId`, `amountBaseUnits`, `currencyAddress`, `challengeId`, `receiptReference`, paired `(paymentProtocol, network)`, optional `principalUserId` | `shared/server-command.ts`, `convex/lib/serverCommand.ts` |
-| Anonymous skill buyer re-reads | `oboe-receipt-token-v1:` | `v: 1`, `skillId`, `purchaseId`, lowercase `receiptReference`, `iat <= now + 60s`; cross-checked against Convex `purchases.verifyReceiptAccess` | `src/lib/api/receipt-token.ts` |
+| Anonymous skill buyer re-reads | `oboe-receipt-token-v1:` | `v: 1`, `skillId`, `purchaseId`, lowercase `receiptReference`, `iat <= now + 60s`, **30-day bounded `exp`**; cross-checked against Convex `purchases.verifyReceiptAccess` | `src/lib/api/receipt-token.ts` |
 | Browser -> CLI x402 user binding | `oboe-x402-binding-v1:` | `v: 1`, `principalUserId`, `resourcePath`, `amountBaseUnits`, `network`, `iat`, `exp` (`15m` max) via `extensions.oboeBinding` & `X-Oboe-Payment-Binding` | `src/lib/payments/x402-binding.ts` |
 | MPP signed challenges | `mppx` SDK (`MPP_SECRET_KEY`) | Signed `WWW-Authenticate` request (`amount`, `currency`, `recipient`, `externalId`) verified on retry + local `Store.memory()` replay tracking | `src/lib/mpp.ts`, `src/lib/api/payment.ts` |
 
 ## Defensive Controls Walkthrough
 
-### 1. Dual-Protocol Request Smuggling Defense (`gateway.ts`)
+### 1. Dual-Protocol & Dual-Version Request Smuggling Defense (`gateway.ts`)
 
-`detectIncomingPaymentProtocol` inspects both `Authorization: Payment ...` (MPP) and `PAYMENT-SIGNATURE` / `X-PAYMENT` (x402). If **both** rails appear on one request, the gateway throws `400 INVALID_PAYMENT_HEADERS` immediately before invoking any verifier, facilitator, or Convex mutation.
+`detectIncomingPaymentProtocol` inspects `Authorization: Payment ...` (MPP), `PAYMENT-SIGNATURE` (x402 v2), and `X-PAYMENT` (x402 v1). Sending **both** rails or **both** x402 header versions on one request throws `400 INVALID_PAYMENT_HEADERS` immediately before invoking any verifier, facilitator, or Convex mutation.
 
-### 2. Pre-Settlement x402 Checks & Facilitator Hardening (`x402.ts`)
+### 2. Local EIP-3009 Signature Recovery & Facilitator Hardening (`x402.ts`)
 
-Before contacting the remote x402 facilitator (`/verify` then `/settle`), Oboe rejects malformed or expired payloads locally:
+Before contacting the remote x402 facilitator (`/verify` then `/settle`), Oboe validates and recovers signatures locally:
 - **Exact requirement equality:** `scheme === "exact"`, normalized CAIP-2 `network`, `asset`, `payTo`, `amount`, and `authorization.to`/`value`.
 - **Endpoint binding:** If `resource.url` is present in v2 payloads, its `origin + pathname` must match the target API route.
-- **EIP-3009 format & clock bounds:** Valid nonzero `from`/`to` EVM addresses, non-trivial hex `nonce` (`>= 4` chars), even-length hex `signature`, and `BigInt(validAfter) <= now + 30s < BigInt(validBefore)` (expired authorizations never reach `/verify`).
-- **Facilitator transport & response schema:** `fetch(..., { redirect: "error" })` with 12-second `AbortController` timeout; verifies `isValid` boolean on `/verify`, `success === true`, `0x[0-9a-fA-F]{64}` transaction hash format, and settled `network === config.network` on `/settle`.
-- **Binding verification:** Rejects conflicting header vs `extensions.oboeBinding` tokens, tampered signatures, wrong routes/amounts/networks, or expired 15-minute binding tokens before calling `/verify`.
+- **EIP-3009 format & clock bounds:** Valid nonzero `from`/`to` EVM addresses, non-trivial hex `nonce` (`>= 4` chars), valid hex `signature`, and `BigInt(validAfter) <= now + 30s < BigInt(validBefore)` (expired authorizations never reach `/verify`).
+- **Local EIP-712 `TransferWithAuthorization` verification (`viem` `verifyTypedData`):** Standard 65-byte EOA signatures (`0x` + 130 hex chars) are cryptographically verified locally against `(tokenName, tokenVersion, chainId, verifyingContract)` and 32-byte `nonce` BEFORE hitting the facilitator; spoofed signers fail immediately with `402 INVALID_CHALLENGE`.
+- **Facilitator transport & response schema:** `fetch(..., { redirect: "error" })` with 12-second `AbortController` timeout; verifies `isValid` boolean on `/verify`, `success === true`, `0x[0-9a-fA-F]{64}` transaction hash format, and settled `network === config.network` on `/settle` without reflecting raw facilitator error bodies to clients.
+- **Binding verification & CLI HTTPS guard:** Rejects conflicting header vs `extensions.oboeBinding` tokens, tampered signatures, wrong routes/amounts/networks, or expired 15-minute binding tokens before calling `/verify`. Both CLI helpers (`scripts/pay.sh`, `scripts/pay-x402.mjs`) refuse non-loopback `http://` URLs.
 
 ### 3. Global Dual-Index Replay Protection (`convex/schema.ts`, `paymentBoundary.ts`)
 

@@ -104,8 +104,8 @@ if [[ ! -x "$MPPX_BIN" ]]; then
   echo "Pinned mppx binary is unavailable. Run npm install first." >&2
   exit 2
 fi
-if ! node -e 'const value = new URL(process.argv[1]); if (value.protocol !== "http:" && value.protocol !== "https:") process.exit(1)' "$URL"; then
-  echo "URL must be an absolute HTTP(S) URL." >&2
+if ! node -e 'const value = new URL(process.argv[1]); const loop = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(value.hostname); if (value.protocol !== "https:" && !(value.protocol === "http:" && loop)) process.exit(1)' "$URL"; then
+  echo "URL must use HTTPS (plain HTTP is permitted only for localhost or 127.0.0.1)." >&2
   exit 2
 fi
 EXPECTED_RECIPIENT=$(printf '%s' "$EXPECTED_RECIPIENT" | tr '[:upper:]' '[:lower:]')
@@ -257,6 +257,10 @@ if ! jq -e '
   echo "Paid retry did not return a valid Oboe application result." >&2
   cat "$BODY_FILE" >&2
   exit 1
+fi
+ACCESS_TOKEN=$(sed -n 's/^x-oboe-access-token: //Ip' "$HEADER_FILE" | head -1 | tr -d '\r')
+if [[ -n "$ACCESS_TOKEN" ]]; then
+  echo "X-Oboe-Access-Token: $ACCESS_TOKEN" >&2
 fi
 echo "Payment-Receipt: $RECEIPT" >&2
 cat "$BODY_FILE"

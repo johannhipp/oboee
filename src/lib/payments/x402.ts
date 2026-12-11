@@ -1,4 +1,5 @@
 import { Header as X402Header, Types as X402Types } from "mppx/x402";
+import { verifyTypedData } from "viem";
 
 import { normalizeEvmAddress } from "../../../shared/domain/strings";
 import { HttpProblem } from "../api/http";
@@ -9,9 +10,22 @@ import { X402_BINDING_HEADER, verifyX402BindingToken } from "./x402-binding";
 
 const FACILITATOR_TIMEOUT_MS = 12_000;
 const HEX_BYTES_PATTERN = /^0x[0-9a-fA-F]+$/;
+const EOA_SIGNATURE_PATTERN = /^0x[0-9a-fA-F]{130}$/;
+const BYTES32_HEX_PATTERN = /^0x[0-9a-fA-F]{64}$/;
 const TX_HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/;
 const UINT_STRING_PATTERN = /^(?:0|[1-9]\d*)$/;
 const AUTH_CLOCK_SKEW_SECONDS = BigInt(30);
+
+const EIP3009_TYPES = {
+  TransferWithAuthorization: [
+    { name: "from", type: "address" },
+    { name: "to", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "validAfter", type: "uint256" },
+    { name: "validBefore", type: "uint256" },
+    { name: "nonce", type: "bytes32" },
+  ],
+} as const;
 
 const LEGACY_V1_NETWORK_ALIASES: Record<string, X402Types.EvmNetwork> = {
   base: "eip155:8453",
@@ -390,10 +404,66 @@ const assertPayloadMatchesRequirements = (
   if (
     !parsed.signature ||
     !HEX_BYTES_PATTERN.test(parsed.signature) ||
-    parsed.signature.length % 2 !== 0
+    parsed.signature.length % 2 !== 0 ||
+    parsed.signature.length < 132
   ) {
     throw new PaymentCredentialError(
-      "x402 payment signature must be an even-length hex string.",
+      "x402 payment signature must be a valid hex signature.",
+    );
+  }
+};
+
+const verifyLocalEip3009Authorization = async (
+  parsed: ParsedX402Header,
+  config: X402Config,
+) => {
+  const signature = parsed.signature!;
+  if (!EOA_SIGNATURE_PATTERN.test(signature)) {
+    // Non-65-byte signatures (e.g. ERC-1271 contract wallets) are verified on-chain by facilitator.
+    return;
+  }
+
+  const auth = parsed.authorization!;
+  const nonce = auth.nonce!.trim();
+  if (!BYTES32_HEX_PATTERN.test(nonce)) {
+    throw new PaymentCredentialError(
+      "x402 EIP-3009 authorization nonce must be a 32-byte hex string.",
+    );
+  }
+
+  const from = normalizeEvmAddress(auth.from!)!;
+  const to = normalizeEvmAddress(auth.to!)!;
+  let verified = false;
+  try {
+    verified = await verifyTypedData({
+      address: from,
+      domain: {
+        name: config.tokenName,
+        version: config.tokenVersion,
+        chainId: config.chainId,
+        verifyingContract: config.asset,
+      },
+      types: EIP3009_TYPES,
+      primaryType: "TransferWithAuthorization",
+      message: {
+        from,
+        to,
+        value: BigInt(auth.value!),
+        validAfter: BigInt(String(auth.validAfter!)),
+        validBefore: BigInt(String(auth.validBefore!)),
+        nonce: nonce.toLowerCase() as `0x${string}`,
+      },
+      signature: signature as `0x${string}`,
+    });
+  } catch {
+    verified = false;
+  }
+
+  if (!verified) {
+    throw new HttpProblem(
+      "INVALID_CHALLENGE",
+      "x402 EIP-3009 authorization signature does not match payer.",
+      402,
     );
   }
 };
@@ -507,6 +577,7 @@ export const verifyAndSettleX402Payment = async (
     input.resourceUrl,
     nowMs,
   );
+  await verifyLocalEip3009Authorization(parsed, config);
 
   const headerBinding = request.headers.get(X402_BINDING_HEADER)?.trim();
   if (
@@ -574,9 +645,17 @@ export const verifyAndSettleX402Payment = async (
       });
       if (!response.ok) {
         const errorText = await response.text().catch(() => "");
+        if (errorText) {
+          logEvent("warn", "x402.facilitator_error_body", {
+            ...(input.requestId ? { requestId: input.requestId } : {}),
+            path,
+            status: response.status,
+            excerpt: errorText.slice(0, 160),
+          });
+        }
         throw new HttpProblem(
           "PAYMENT_SETTLEMENT_FAILED",
-          `x402 facilitator ${path} returned HTTP ${response.status}${errorText ? `: ${errorText.slice(0, 160)}` : ""}`,
+          `x402 facilitator ${path} returned HTTP ${response.status}.`,
           response.status >= 500 ? 503 : 402,
         );
       }
