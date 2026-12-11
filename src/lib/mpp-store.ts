@@ -6,9 +6,10 @@ import { createMppStore } from "./mpp-store-factory";
 type DurableObjectNamespace = Parameters<typeof Store.durableObject>[0];
 
 let cachedMppStore: MppStore | undefined;
+let mppStoreResolved = false;
 
 export const getMppStore = async (): Promise<MppStore | undefined> => {
-  if (cachedMppStore) {
+  if (mppStoreResolved) {
     return cachedMppStore;
   }
 
@@ -23,11 +24,14 @@ export const getMppStore = async (): Promise<MppStore | undefined> => {
       | DurableObjectNamespace
       | undefined;
     if (!namespace) {
+      mppStoreResolved = true;
       return undefined;
     }
     cachedMppStore = createMppStore(namespace);
+    mppStoreResolved = true;
     return cachedMppStore;
   } catch {
+    mppStoreResolved = true;
     return undefined;
   }
 };
