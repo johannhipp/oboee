@@ -49,7 +49,7 @@ All server-issued tokens use Web Crypto (`crypto.subtle`) HMAC-SHA256 with disti
 
 Before contacting the remote x402 facilitator (`/verify` then `/settle`), Oboe validates and recovers signatures locally:
 - **Exact requirement equality:** `scheme === "exact"`, normalized CAIP-2 `network`, `asset`, `payTo`, `amount`, and `authorization.to`/`value`.
-- **Endpoint binding:** x402 v2 payloads must include `resource.url`, and its `origin + pathname` must match the target API route.
+- **Endpoint & version binding:** `PAYMENT-SIGNATURE` strictly requires `x402Version: 2`, while `X-PAYMENT` rejects v2 and unsupported versions (preventing protocol-version downgrade smuggling). x402 v2 payloads must include `resource.url`, and its `origin + pathname + search` must match the target API route.
 - **EIP-3009 format & clock bounds:** Valid nonzero `from`/`to` EVM addresses, non-trivial hex `nonce` (`>= 4` chars), valid hex `signature`, and `BigInt(validAfter) <= now + 30s < BigInt(validBefore)` (expired authorizations never reach `/verify`).
 - **Local EIP-712 `TransferWithAuthorization` verification (`viem` `verifyTypedData`):** Standard 65-byte EOA signatures (`0x` + 130 hex chars) are cryptographically verified locally against `(tokenName, tokenVersion, chainId, verifyingContract)` and 32-byte `nonce` BEFORE hitting the facilitator; spoofed signers fail immediately with `402 INVALID_CHALLENGE`.
 - **Facilitator transport & response schema:** `fetch(..., { redirect: "error" })` with 12-second `AbortController` timeout; verifies `isValid` boolean on `/verify`, `success === true`, `0x[0-9a-fA-F]{64}` transaction hash format, and settled `network === config.network` on `/settle` without reflecting raw facilitator error bodies to clients.
@@ -80,6 +80,6 @@ Every accepted payment and `refundObligation` writes a normalized row into `paym
 | Threat Vector | Guard |
 |---|---|
 | Facilitator compromised or spoofed network | Settled tx hash format (`32B hex`) + `settleResult.network === config.network` + amount/recipient/expiration local checks + `redirect: "error"` |
-| Cross-route x402 authorization reuse | `resource.url` origin+pathname validation + signed `oboeBinding` tied to exact URL pathname + `by_receiptReference` global check |
+| Cross-route x402 authorization reuse | `resource.url` `origin + pathname + search` validation, strict header-to-version enforcement (`PAYMENT-SIGNATURE` v2 / `X-PAYMENT` v1), signed `oboeBinding` tied to URL pathname, and `by_receiptReference` global check |
 | Same tx hash replayed with fresh challenge | Convex `paymentEvents.by_receiptReference` rejects distinct `challengeId` (`IDEMPOTENCY_CONFLICT`) |
 | Mainnet accident during automated tests/CI | Fail-closed dual check (`OBOE_NETWORK_MODE=mainnet` + `OBOE_MAINNET_CONFIRMED=true` + demo disabled) & `npm run env:check` |

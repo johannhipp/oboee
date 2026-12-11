@@ -269,6 +269,82 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
     ).rejects.toThrow("recipient");
   });
 
+  it("rejects x402 version downgrade and header/version mismatches before settlement", async () => {
+    const signed = await signEip3009({ value: "5000", nonce: NONCE_2 });
+    const legacyPayload = {
+      x402Version: 1,
+      scheme: "exact",
+      network: "base-sepolia",
+      payload: signed,
+    };
+    const failIfCalled = vi.fn(async () => Response.json({ isValid: true }));
+    const targetUrl = "https://oboe.sh/api/skills/2/content?variant=other";
+    const downgradedRequest = new Request(targetUrl, {
+      headers: {
+        "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(legacyPayload)).toString(
+          "base64",
+        ),
+      },
+    });
+
+    await expect(
+      verifyAndSettleX402Payment(downgradedRequest, {
+        amountBaseUnits: BigInt(5000),
+        resourceUrl: targetUrl,
+        description: "Purchase skill 2",
+        config: testnetConfig,
+        fetchImpl: failIfCalled as typeof fetch,
+        nowMs: NOW_MS,
+      }),
+    ).rejects.toThrow("must contain an x402 v2 payment payload");
+
+    const v2PayloadInLegacyHeader = {
+      ...legacyPayload,
+      x402Version: 2,
+    };
+    const mismatchedRequest = new Request(targetUrl, {
+      headers: {
+        "X-PAYMENT": Buffer.from(
+          JSON.stringify(v2PayloadInLegacyHeader),
+        ).toString("base64"),
+      },
+    });
+    await expect(
+      verifyAndSettleX402Payment(mismatchedRequest, {
+        amountBaseUnits: BigInt(5000),
+        resourceUrl: targetUrl,
+        description: "Purchase skill 2",
+        config: testnetConfig,
+        fetchImpl: failIfCalled as typeof fetch,
+        nowMs: NOW_MS,
+      }),
+    ).rejects.toThrow("must use PAYMENT-SIGNATURE");
+
+    const unsupportedV1Header = {
+      ...legacyPayload,
+      x402Version: 99,
+    };
+    const unsupportedLegacyRequest = new Request(targetUrl, {
+      headers: {
+        "X-PAYMENT": Buffer.from(
+          JSON.stringify(unsupportedV1Header),
+        ).toString("base64"),
+      },
+    });
+    await expect(
+      verifyAndSettleX402Payment(unsupportedLegacyRequest, {
+        amountBaseUnits: BigInt(5000),
+        resourceUrl: targetUrl,
+        description: "Purchase skill 2",
+        config: testnetConfig,
+        fetchImpl: failIfCalled as typeof fetch,
+        nowMs: NOW_MS,
+      }),
+    ).rejects.toThrow("must contain an x402 v1 payment payload");
+
+    expect(failIfCalled).not.toHaveBeenCalled();
+  });
+
   it("rejects spoofed EIP-3009 signatures, expired windows, resource mismatches, bad bindings, and wrong settle networks", async () => {
     vi.stubEnv("OBOE_SERVER_COMMAND_SECRET", "0123456789abcdef0123456789abcdef");
     const challenge = buildX402Challenge({
@@ -284,6 +360,7 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
         validBefore: string;
         signature: string;
         resourceUrl: string | null;
+        requestUrl: string;
         signer: typeof OTHER_ACCOUNT;
         from: `0x${string}`;
       }> = {},
@@ -311,13 +388,16 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
           signature: overrides.signature ?? signed.signature,
         },
       };
-      return new Request("https://oboe.sh/api/rfs/123/fund", {
-        method: "POST",
-        headers: {
-          "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(payload)).toString("base64"),
-          ...headers,
+      return new Request(
+        overrides.requestUrl ?? "https://oboe.sh/api/rfs/123/fund",
+        {
+          method: "POST",
+          headers: {
+            "PAYMENT-SIGNATURE": Buffer.from(JSON.stringify(payload)).toString("base64"),
+            ...headers,
+          },
         },
-      });
+      );
     };
 
     const failIfCalled = vi.fn(async () => new Response("should not call"));
@@ -371,6 +451,24 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
         {
           amountBaseUnits: BigInt(3000),
           resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+          description: "Fund RFS 123",
+          config: testnetConfig,
+          fetchImpl: failIfCalled as typeof fetch,
+          nowMs: NOW_MS,
+        },
+      ),
+    ).rejects.toThrow("does not match");
+
+    // Query parameters are part of the HTTP resource and cannot be changed after challenge issuance.
+    await expect(
+      verifyAndSettleX402Payment(
+        await makeReq({
+          resourceUrl: "https://oboe.sh/api/rfs/123/fund?amount=3000",
+          requestUrl: "https://oboe.sh/api/rfs/123/fund?amount=4000",
+        }),
+        {
+          amountBaseUnits: BigInt(3000),
+          resourceUrl: "https://oboe.sh/api/rfs/123/fund?amount=4000",
           description: "Fund RFS 123",
           config: testnetConfig,
           fetchImpl: failIfCalled as typeof fetch,
