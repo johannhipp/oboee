@@ -340,6 +340,7 @@ export const verifyReceiptAccess = query({
     skillId: v.string(),
     purchaseId: v.string(),
     receiptReference: v.string(),
+    network: v.string(),
   },
   returns: v.union(
     v.object({
@@ -362,13 +363,16 @@ export const verifyReceiptAccess = query({
       ctx.db.get(skillId),
       ctx.db.get(purchaseId),
     ]);
+    const normalizedNetwork = args.network.trim().toLowerCase();
     if (
+      !normalizedNetwork ||
       !skill ||
       skill.status !== "published" ||
       !purchase ||
       purchase.skillId !== skill._id ||
       purchase.receiptReference.toLowerCase() !==
-        args.receiptReference.trim().toLowerCase()
+        args.receiptReference.trim().toLowerCase() ||
+      purchase.network?.trim().toLowerCase() !== normalizedNetwork
     ) {
       return { valid: false as const };
     }
