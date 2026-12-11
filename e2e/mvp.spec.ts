@@ -20,6 +20,13 @@ test("public discovery, health probe, and catalog never expose paid content", as
   })
   expect(health.status()).toBe(200)
   expect(health.headers()["x-request-id"]).toBe("e2e-health-1")
+  expect(health.headers()["x-content-type-options"]).toBe("nosniff")
+  expect(health.headers()["x-frame-options"]).toBe("DENY")
+  const healthBody = (await health.json()) as {
+    checks?: { mpp?: { enabled?: unknown }; x402?: { enabled?: unknown } }
+  }
+  expect(typeof healthBody.checks?.mpp?.enabled).toBe("boolean")
+  expect(typeof healthBody.checks?.x402?.enabled).toBe("boolean")
 
   const manifestRes = await request.get("/.well-known/oboe-agent.json")
   expect(manifestRes.ok()).toBe(true)
@@ -48,6 +55,16 @@ test("public discovery, health probe, and catalog never expose paid content", as
   expect(catalog.status).toBe("ok")
   expect(Array.isArray(catalog.items)).toBe(true)
   expect(JSON.stringify(catalog)).not.toContain("contentMarkdown")
+
+  const kindFiltered = await request.get("/api/skills?kind=request")
+  expect(kindFiltered.status()).toBe(200)
+  const kindFilteredBody = (await kindFiltered.json()) as { status?: unknown }
+  expect(kindFilteredBody.status).toBe("ok")
+
+  const invalidKind = await request.get("/api/skills?kind=bogus")
+  expect(invalidKind.status()).toBe(400)
+  const invalidKindBody = (await invalidKind.json()) as { code?: unknown }
+  expect(invalidKindBody.code).toBe("INVALID_KIND")
 
   await page.goto("/")
   await expect(page.getByText("Crowdfunded agent skills")).toBeVisible()
