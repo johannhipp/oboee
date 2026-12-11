@@ -2,6 +2,7 @@ import {
   parsePositiveBaseUnits,
   parseTokenAmount,
 } from "../../../shared/domain/money";
+import { MAX_CONVEX_INT64 } from "../../../shared/domain/networks";
 import {
   MAX_CONTENT_MARKDOWN_LENGTH,
   MAX_DESCRIPTION_LENGTH,
@@ -119,11 +120,18 @@ const requiredPositiveBaseUnits = (
       400,
     );
   }
+  if (parsed > MAX_CONVEX_INT64) {
+    throw new HttpProblem(
+      "INVALID_ARGUMENT",
+      `${field} must fit within int64 base units.`,
+      400,
+    );
+  }
   return parsed;
 };
 
 const enforceLength = (value: string, field: string, maxLength: number) => {
-  if (value.trim().length > maxLength) {
+  if (value.length > maxLength + 1024 || value.trim().length > maxLength) {
     throw new HttpProblem(
       "INVALID_ARGUMENT",
       `${field} must be at most ${maxLength} characters.`,
@@ -241,7 +249,7 @@ export const parseFundRequest = async (request: Pick<Request, "json">) => {
       400,
     );
   }
-  return { amount, amountBaseUnits };
+  return { amount: amount.trim(), amountBaseUnits };
 };
 
 export const parseWalletRequest = async (request: Pick<Request, "json">) => {
@@ -250,10 +258,22 @@ export const parseWalletRequest = async (request: Pick<Request, "json">) => {
 };
 
 export const readTagParams = (searchParams: URLSearchParams) => {
-  const tags = normalizeTags(
+  const tags = enforceTags(
     searchParams.getAll("tags").flatMap((value) => value.split(",")),
   );
   return tags.length > 0 ? tags : undefined;
+};
+
+const readKind = (
+  value: string | null,
+): "request" | "skill" | undefined => {
+  if (value === null) {
+    return undefined;
+  }
+  if (value === "request" || value === "skill") {
+    return value;
+  }
+  throw new HttpProblem("INVALID_KIND", "kind filter is invalid.", 400);
 };
 
 const readStatus = (
@@ -293,6 +313,13 @@ export const parseMarketplaceQuery = (url: string) => {
   const rawLimit = searchParams.get("limit");
   let limit: number | undefined;
   if (rawLimit !== null) {
+    if (!/^[1-9]\d?$/.test(rawLimit)) {
+      throw new HttpProblem(
+        "INVALID_PAGINATION",
+        "limit must be an integer from 1 to 50.",
+        400,
+      );
+    }
     limit = Number(rawLimit);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
       throw new HttpProblem(
@@ -302,13 +329,36 @@ export const parseMarketplaceQuery = (url: string) => {
       );
     }
   }
+  const q = searchParams.get("q") ?? undefined;
+  if (q !== undefined && q.length > 200) {
+    throw new HttpProblem(
+      "INVALID_ARGUMENT",
+      "q must be at most 200 characters.",
+      400,
+    );
+  }
+  const authorId = searchParams.get("authorId") ?? undefined;
+  if (authorId !== undefined && authorId.length > 256) {
+    throw new HttpProblem(
+      "INVALID_ARGUMENT",
+      "authorId must be at most 256 characters.",
+      400,
+    );
+  }
+  const cursor = searchParams.get("cursor") ?? undefined;
+  if (cursor !== undefined && cursor.length > 128) {
+    throw new HttpProblem("INVALID_CURSOR", "cursor is invalid.", 400);
+  }
+  const kind = readKind(searchParams.get("kind"));
+
   return {
     status: readStatus(searchParams.get("status")),
-    q: searchParams.get("q") ?? undefined,
-    authorId: searchParams.get("authorId") ?? undefined,
+    q,
+    authorId,
     tags: readTagParams(searchParams),
+    ...(kind ? { kind } : {}),
     sort: readSort(searchParams.get("sort")),
-    cursor: searchParams.get("cursor") ?? undefined,
+    cursor,
     limit,
   };
 };
