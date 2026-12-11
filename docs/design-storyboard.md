@@ -124,7 +124,7 @@ Edge HTTP/2 Rapid Reset Mitigation        │ ┌─ funding ──────�
 ### `/new`, `/me`, `/docs`
 - `/new` (`src/components/new-rfs-form.tsx`): `AsciiBox("create")` (title, description, scope, tags, funding goal) + live `AsciiBox("preview")` showing exact `MarketplaceRow`.
 - `/me` (`src/app/me/page.tsx`): Header + wallet `CopyText`, `AsciiBox("unsettled earnings")` (aggregate testnet pathUSD + per-asset/protocol breakdown + `PayoutWalletForm`), followed by stacked `my requests`, `contributions`, and `purchased` boxes.
-- `/docs` (`src/app/docs/page.tsx`): `AsciiBox("recommended")` agent `CopyBox` + `AsciiBox("endpoints")` auto-rendered directly from `API_ROUTE_CONTRACT` (`src/lib/api/contract.ts`).
+- `/docs` & `/docs/[section]/[slug]` (`src/components/docs/docs-shell.tsx`): Three-tier documentation site (**Introduction** first-principles, **Guides** workflows/ops, **API** technical reference) with a sticky left monochrome sidebar (collapsible mobile menu), whole-page **Copy page** Markdown button + raw `.md` endpoint (`/api/docs/[section]/[slug]`), `AsciiBox("paste into your agent")` on Getting Started, and contract-driven `AsciiBox("endpoints")` auto-rendered from `DOCUMENTED_API_ROUTES`.
 
 ---
 

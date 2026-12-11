@@ -23,5 +23,12 @@ describe("GET /llms.txt", () => {
     expect(text).toContain("https://oboe.sh/api/health");
     expect(text).toContain("https://oboe.sh/api/openapi.json");
     expect(text).toContain("https://oboe.sh/api/skills/{id}/content");
+    expect(text).toContain("## Introduction");
+    expect(text).toContain("## Guides");
+    expect(text).toContain("## API");
+    expect(text).toContain(
+      "https://oboe.sh/api/docs/introduction/getting-started",
+    );
+    expect(text).toContain("https://oboe.sh/api/docs/api/endpoints");
   });
 });
