@@ -57,12 +57,23 @@ export const assertNoReceiptReplay = async (
     network?: string;
   },
 ) => {
-  const existingForReceipt = await ctx.db
+  const normalizedReceipt = params.receiptReference.trim().toLowerCase();
+  const normalizedRows = await ctx.db
     .query("paymentEvents")
     .withIndex("by_receiptReference", (query) =>
-      query.eq("receiptReference", params.receiptReference),
+      query.eq("receiptReference", normalizedReceipt),
     )
     .collect();
+  const rawRows =
+    params.receiptReference !== normalizedReceipt
+      ? await ctx.db
+          .query("paymentEvents")
+          .withIndex("by_receiptReference", (query) =>
+            query.eq("receiptReference", params.receiptReference),
+          )
+          .collect()
+      : [];
+  const existingForReceipt = [...normalizedRows, ...rawRows];
 
   for (const existing of existingForReceipt) {
     if (existing.challengeId === params.challengeId) {

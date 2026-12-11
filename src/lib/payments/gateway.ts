@@ -4,11 +4,8 @@ import { Types as X402Types } from "mppx/x402";
 import type { PaymentProtocol } from "../../../shared/domain/status";
 import { HttpProblem } from "../api/http";
 import { readVerifiedPayment } from "../api/payment";
-import {
-  readMppServerConfigurationOptional,
-  readX402ServerConfiguration,
-} from "../env/server";
-import { getActiveMppNetworkInfo, getMppx } from "../mpp";
+import { readX402ServerConfiguration } from "../env/server";
+import { getMppxContextOptional } from "../mpp";
 import { logEvent } from "../observability/logger";
 import { buildX402Challenge, verifyAndSettleX402Payment } from "./x402";
 import {
@@ -83,7 +80,7 @@ export const handlePaidRequest = async (input: {
   const requestUrl = new URL(input.request.url);
   const realm = requestUrl.hostname;
   const protocol = detectIncomingPaymentProtocol(input.request.headers);
-  const mppConfig = readMppServerConfigurationOptional();
+  const mppContext = getMppxContextOptional(realm);
   const x402Config = readX402ServerConfiguration();
 
   if (protocol === "x402") {
@@ -137,22 +134,39 @@ export const handlePaidRequest = async (input: {
   }
 
   if (protocol === "mpp") {
-    if (!mppConfig) {
+    if (!mppContext) {
       throw new HttpProblem(
         "PAYMENT_UNAVAILABLE",
         "MPP payment processing is disabled.",
         503,
       );
     }
-    const mppNetwork = getActiveMppNetworkInfo();
+    const { instance: mppx, network: mppNetwork } = mppContext;
     let appCallbackInvoked = false;
-    const paidHandler = getMppx(realm).charge({
+    const paidHandler = mppx.charge({
       amount: input.amountDecimal,
       description: input.description,
       ...(input.externalId ? { externalId: input.externalId } : {}),
     })(async (paidRequest: Request) => {
       appCallbackInvoked = true;
       const payment = readVerifiedPayment(paidRequest);
+      if (
+        payment.amountBaseUnits !== input.amountBaseUnits ||
+        payment.currencyAddress.toLowerCase() !==
+          mppNetwork.currency.toLowerCase()
+      ) {
+        logEvent("warn", "payment.failed", {
+          ...(input.requestId ? { requestId: input.requestId } : {}),
+          paymentProtocol: "mpp",
+          network: mppNetwork.caip2,
+          reason: "amount_or_currency_mismatch",
+        });
+        throw new HttpProblem(
+          "PAYMENT_MISMATCH",
+          "Verified MPP payment did not match expected amount or currency.",
+          402,
+        );
+      }
       logEvent("info", "payment.verified", {
         ...(input.requestId ? { requestId: input.requestId } : {}),
         paymentProtocol: "mpp",
@@ -189,7 +203,7 @@ export const handlePaidRequest = async (input: {
     });
   }
 
-  if (!mppConfig && !x402Config) {
+  if (!mppContext && !x402Config) {
     throw new HttpProblem(
       "PAYMENT_UNAVAILABLE",
       "No payment protocol is configured.",
@@ -201,9 +215,9 @@ export const handlePaidRequest = async (input: {
   const accepts: Array<Record<string, unknown>> = [];
   const protocols: PaymentProtocol[] = [];
 
-  if (mppConfig) {
-    const mppNetwork = getActiveMppNetworkInfo();
-    const mppChallenge = await getMppx(realm).challenge.tempo.charge({
+  if (mppContext) {
+    const { instance: mppx, network: mppNetwork } = mppContext;
+    const mppChallenge = await mppx.challenge.tempo.charge({
       amount: input.amountDecimal,
       description: input.description,
       scope: `${input.request.method.toUpperCase()} ${requestUrl.pathname}`,

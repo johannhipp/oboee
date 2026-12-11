@@ -67,8 +67,23 @@ const mppxInstances = new Map<
   { instance: ReturnType<typeof createMppx>; key: string }
 >();
 
-export const getMppx = (realm?: string) => {
-  const configuration = readMppServerConfiguration();
+const networkInfoFrom = (
+  configuration: ReturnType<typeof readMppServerConfiguration>,
+) => ({
+  mode: configuration.mode,
+  networkName: configuration.networkName,
+  chainId: configuration.chainId,
+  caip2: configuration.caip2,
+  currency: configuration.currency,
+  recipient: configuration.recipient,
+  rpcUrl: configuration.rpcUrl,
+  testnet: configuration.testnet,
+});
+
+const getContextFromConfiguration = (
+  configuration: ReturnType<typeof readMppServerConfiguration>,
+  realm?: string,
+) => {
   const nextKey = [
     configuration.mode,
     configuration.chainId,
@@ -85,7 +100,10 @@ export const getMppx = (realm?: string) => {
   if (cached?.key === nextKey) {
     mppxInstances.delete(cacheKey);
     mppxInstances.set(cacheKey, cached);
-    return cached.instance;
+    return {
+      instance: cached.instance,
+      network: networkInfoFrom(configuration),
+    };
   }
 
   const instance = createMppx(configuration, realm);
@@ -96,22 +114,21 @@ export const getMppx = (realm?: string) => {
     if (oldestRealm === undefined) break;
     mppxInstances.delete(oldestRealm);
   }
-  return instance;
+  return { instance, network: networkInfoFrom(configuration) };
 };
 
-export const getActiveMppNetworkInfo = () => {
-  const configuration = readMppServerConfiguration();
-  return {
-    mode: configuration.mode,
-    networkName: configuration.networkName,
-    chainId: configuration.chainId,
-    caip2: configuration.caip2,
-    currency: configuration.currency,
-    recipient: configuration.recipient,
-    rpcUrl: configuration.rpcUrl,
-    testnet: configuration.testnet,
-  };
+export const getMppxContextOptional = (realm?: string) => {
+  const configuration = readMppServerConfigurationOptional();
+  return configuration ? getContextFromConfiguration(configuration, realm) : null;
 };
+
+export const getMppxContext = (realm?: string) =>
+  getContextFromConfiguration(readMppServerConfiguration(), realm);
+
+export const getMppx = (realm?: string) => getMppxContext(realm).instance;
+
+export const getActiveMppNetworkInfo = () =>
+  networkInfoFrom(readMppServerConfiguration());
 
 export const getServerCommandSecret = () => readServerCommandSecret();
 

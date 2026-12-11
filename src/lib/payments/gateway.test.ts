@@ -1,6 +1,7 @@
-import { Challenge } from "mppx";
+import { Challenge, Credential } from "mppx";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as Mpp from "../mpp";
 import { detectIncomingPaymentProtocol, handlePaidRequest } from "./gateway";
 import { X402_BINDING_HEADER, verifyX402BindingToken } from "./x402-binding";
 
@@ -21,6 +22,7 @@ const configureDualTestnet = () => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 describe("Unified MPP + x402 payment gateway", () => {
@@ -59,6 +61,7 @@ describe("Unified MPP + x402 payment gateway", () => {
 
   it("emits both WWW-Authenticate (MPP), PAYMENT-REQUIRED (x402), and signed X-Oboe-Payment-Binding on unpaid 402", async () => {
     configureDualTestnet();
+    const getContextOptional = vi.spyOn(Mpp, "getMppxContextOptional");
 
     const response = await handlePaidRequest({
       request: new Request("https://oboe.sh/api/rfs/123/fund", {
@@ -73,6 +76,7 @@ describe("Unified MPP + x402 payment gateway", () => {
     });
 
     expect(response.status).toBe(402);
+    expect(getContextOptional).toHaveBeenCalledTimes(1);
     expect(response.headers.get("WWW-Authenticate")).toContain("Payment ");
     expect(response.headers.get("PAYMENT-REQUIRED")).toBeTruthy();
 
@@ -151,5 +155,96 @@ describe("Unified MPP + x402 payment gateway", () => {
         onVerified: async () => Response.json({ status: "ok" }),
       }),
     ).rejects.toThrow("MPP payment processing is disabled");
+  });
+
+  it("rejects mismatched MPP amount or currency before invoking onVerified", async () => {
+    configureDualTestnet();
+    const onVerified = vi.fn(async () => Response.json({ status: "ok" }));
+
+    vi.spyOn(Mpp, "getMppxContextOptional").mockReturnValue({
+      instance: {
+        charge:
+          () =>
+          (handler: (request: Request) => Promise<Response>) =>
+          (request: Request) =>
+            handler(request),
+      } as unknown as ReturnType<typeof Mpp.getMppx>,
+      network: {
+        mode: "testnet",
+        networkName: "tempo-moderato",
+        chainId: 42_431,
+        caip2: "eip155:42431",
+        currency: "0x20c0000000000000000000000000000000000000",
+        recipient: "0x1111111111111111111111111111111111111111",
+        rpcUrl: "https://rpc.moderato.tempo.xyz",
+        testnet: true,
+      },
+    });
+
+    const underpaidCredential = Credential.serialize(
+      Credential.from({
+        challenge: Challenge.from({
+          id: "challenge-underpaid",
+          method: "tempo",
+          intent: "charge",
+          realm: "oboe.sh",
+          request: {
+            amount: "1000",
+            currency: "0x20c0000000000000000000000000000000000000",
+          },
+        }),
+        payload: {
+          type: "hash",
+          hash: `0x${"aa".repeat(32)}`,
+        },
+      }),
+    );
+
+    await expect(
+      handlePaidRequest({
+        request: new Request("https://oboe.sh/api/rfs/123/fund", {
+          method: "POST",
+          headers: { Authorization: underpaidCredential },
+        }),
+        amountDecimal: "0.003",
+        amountBaseUnits: BigInt(3000),
+        description: "Fund RFS 123",
+        onVerified,
+      }),
+    ).rejects.toThrow("did not match expected amount or currency");
+
+    const wrongCurrencyCredential = Credential.serialize(
+      Credential.from({
+        challenge: Challenge.from({
+          id: "challenge-wrong-currency",
+          method: "tempo",
+          intent: "charge",
+          realm: "oboe.sh",
+          request: {
+            amount: "3000",
+            currency: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+          },
+        }),
+        payload: {
+          type: "hash",
+          hash: `0x${"bb".repeat(32)}`,
+        },
+      }),
+    );
+
+    await expect(
+      handlePaidRequest({
+        request: new Request("https://oboe.sh/api/rfs/123/fund", {
+          method: "POST",
+          headers: { Authorization: wrongCurrencyCredential },
+        }),
+        amountDecimal: "0.003",
+        amountBaseUnits: BigInt(3000),
+        description: "Fund RFS 123",
+        onVerified,
+      }),
+    ).rejects.toThrow("did not match expected amount or currency");
+
+    expect(onVerified).not.toHaveBeenCalled();
   });
 });
