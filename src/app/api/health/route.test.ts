@@ -71,7 +71,7 @@ describe("GET /api/health", () => {
     });
 
     vi.stubEnv("OBOE_NETWORK_MODE", "testnet");
-    vi.stubEnv("X402_ENABLED", "false");
+    vi.stubEnv("X402_ENABLED", " FALSE ");
     const x402Off = await GET(new Request("https://oboe.sh/api/health"));
     expect(x402Off.status).toBe(200);
     await expect(x402Off.json()).resolves.toMatchObject({

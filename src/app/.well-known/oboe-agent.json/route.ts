@@ -1,5 +1,5 @@
 import { withApiRequestId } from "@/lib/api/http";
-import { readNetworkMode } from "@/lib/env/server";
+import { isMppEnabled, isX402Enabled, readNetworkMode } from "@/lib/env/server";
 import { getNetworkProfile } from "../../../../shared/domain/networks";
 
 export async function GET(request: Request) {
@@ -7,9 +7,8 @@ export async function GET(request: Request) {
     const origin = new URL(request.url).origin;
     const mode = readNetworkMode();
     const profile = getNetworkProfile(mode);
-    const mppEnabled = process.env.MPP_ENABLED?.trim().toLowerCase() !== "false";
-    const x402Enabled =
-      process.env.X402_ENABLED?.trim().toLowerCase() !== "false";
+    const mppEnabled = isMppEnabled();
+    const x402Enabled = isX402Enabled();
     const rawToken = process.env.MPP_FUNDING_TOKEN_ADDRESS?.trim().toLowerCase();
     const mppToken =
       rawToken && profile.mpp.allowedTokens.includes(rawToken)

@@ -1,4 +1,6 @@
 import {
+  isMppEnabled,
+  isX402Enabled,
   readAuthServerConfiguration,
   readMppServerConfigurationOptional,
   readNetworkMode,
@@ -32,7 +34,7 @@ export async function GET(request: Request) {
   }
 
   let mppConfigured = false;
-  let mppEnabled = process.env.MPP_ENABLED?.trim().toLowerCase() !== "false";
+  let mppEnabled = isMppEnabled();
   let mppCaip2: string | undefined;
   try {
     const mpp = readMppServerConfigurationOptional();
@@ -47,7 +49,7 @@ export async function GET(request: Request) {
   }
 
   let x402Configured = false;
-  const x402Enabled = process.env.X402_ENABLED?.trim().toLowerCase() !== "false";
+  const x402Enabled = isX402Enabled();
   let x402Caip2: string | undefined;
   try {
     const x402 = readX402ServerConfiguration();

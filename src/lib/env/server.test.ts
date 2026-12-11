@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  isX402Enabled,
   readActiveFundingTokenAddress,
   readAuthServerConfiguration,
   readMaxPaymentBaseUnits,
   readMppServerConfiguration,
+  readX402ServerConfiguration,
 } from "./server";
 
 describe("auth server configuration", () => {
@@ -58,7 +60,9 @@ describe("auth server configuration", () => {
       "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
     );
 
-    vi.stubEnv("X402_ENABLED", "false");
+    vi.stubEnv("X402_ENABLED", " FALSE ");
+    expect(isX402Enabled()).toBe(false);
+    expect(readX402ServerConfiguration()).toBeNull();
     expect(() => readActiveFundingTokenAddress()).toThrow(
       "No payment currency is configured",
     );

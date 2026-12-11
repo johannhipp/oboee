@@ -1,5 +1,6 @@
 import { buildOpenApiSpec } from "@/lib/api/docs";
 import { withApiRequestId } from "@/lib/api/http";
+import { isMppEnabled, isX402Enabled } from "@/lib/env/server";
 import { getNetworkProfile } from "../../../../shared/domain/networks";
 
 export async function GET(request: Request) {
@@ -15,8 +16,8 @@ export async function GET(request: Request) {
         ? rawToken
         : profile.mpp.defaultToken;
     const enabledProtocols = {
-      mpp: process.env.MPP_ENABLED?.trim().toLowerCase() !== "false",
-      x402: process.env.X402_ENABLED?.trim().toLowerCase() !== "false",
+      mpp: isMppEnabled(),
+      x402: isX402Enabled(),
     };
 
     return Response.json(buildOpenApiSpec(origin, currency, enabledProtocols), {
