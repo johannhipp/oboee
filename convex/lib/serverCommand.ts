@@ -46,6 +46,9 @@ const validateCommandFields = (command: PaymentServerCommand, now: number) => {
   if (command.network !== undefined && !command.network.trim()) {
     commandError("Payment command network is invalid.");
   }
+  if ((command.paymentProtocol === undefined) !== (command.network === undefined)) {
+    commandError("Payment command protocol and network must be specified together.");
+  }
   if (command.nonce.length < 16 || command.nonce.length > 128) {
     commandError("Payment command nonce is invalid.");
   }

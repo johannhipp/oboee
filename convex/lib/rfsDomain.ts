@@ -104,9 +104,10 @@ export const fundingEarningSourceKey = (
   rfsId: string,
   currencyAddress?: string,
   network?: string,
+  paymentProtocol?: string,
 ) =>
   currencyAddress
-    ? `funding:${rfsId}:${currencyAddress.toLowerCase()}${network ? `:${network.toLowerCase()}` : ""}`
+    ? `funding:${rfsId}:${currencyAddress.toLowerCase()}${network ? `:${network.toLowerCase()}` : ""}${paymentProtocol ? `:${paymentProtocol.toLowerCase()}` : ""}`
     : `funding:${rfsId}`;
 
 export const purchaseEarningSourceKey = (purchaseId: string) =>

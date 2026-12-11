@@ -1,10 +1,16 @@
 import { Header as X402Header, Types as X402Types } from "mppx/x402";
 
-import { readX402ServerConfiguration } from "../env/server";
+import { normalizeEvmAddress } from "../../../shared/domain/strings";
 import { HttpProblem } from "../api/http";
 import { PaymentCredentialError } from "../api/payment";
+import { readX402ServerConfiguration } from "../env/server";
+import { X402_BINDING_HEADER, verifyX402BindingToken } from "./x402-binding";
 
 const FACILITATOR_TIMEOUT_MS = 12_000;
+const HEX_BYTES_PATTERN = /^0x[0-9a-fA-F]+$/;
+const TX_HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/;
+const UINT_STRING_PATTERN = /^(?:0|[1-9]\d*)$/;
+const AUTH_CLOCK_SKEW_SECONDS = BigInt(30);
 
 const LEGACY_V1_NETWORK_ALIASES: Record<string, X402Types.EvmNetwork> = {
   base: "eip155:8453",
@@ -28,6 +34,7 @@ export type X402VerifiedPayment = {
   challengeId: string;
   receiptReference: string;
   payer?: string;
+  principalUserId?: string;
   responseHeaders: Record<string, string>;
 };
 
@@ -65,6 +72,7 @@ export const buildX402Challenge = (input: {
   description: string;
   mimeType?: string;
   config?: X402Config | null;
+  principalBindingToken?: string;
 }): X402ChallengeResult | null => {
   const config =
     input.config === undefined ? readX402ServerConfiguration() : input.config;
@@ -94,6 +102,22 @@ export const buildX402Challenge = (input: {
       mimeType: input.mimeType ?? "application/json",
     },
     accepts: [requirements],
+    ...(input.principalBindingToken
+      ? {
+          extensions: {
+            oboeBinding: {
+              info: { token: input.principalBindingToken },
+              schema: {
+                type: "object",
+                properties: {
+                  token: { type: "string" },
+                },
+                required: ["token"],
+              },
+            },
+          },
+        }
+      : {}),
   };
 
   return {
@@ -115,10 +139,15 @@ type ParsedX402Header = {
   payloadForFacilitator: Record<string, unknown>;
   claimedNetwork: string;
   claimedScheme: string;
+  resourceUrl?: string;
+  bindingToken?: string;
+  signature?: string;
   authorization?: {
     from?: string;
     to?: string;
     value?: string;
+    validAfter?: string;
+    validBefore?: string;
     nonce?: string;
   };
   accepted?: {
@@ -128,6 +157,24 @@ type ParsedX402Header = {
     asset?: string;
     payTo?: string;
   };
+};
+
+const readBindingExtensionToken = (parsed: Record<string, unknown>) => {
+  const extensions =
+    parsed.extensions && typeof parsed.extensions === "object"
+      ? (parsed.extensions as Record<string, unknown>)
+      : undefined;
+  const oboeBinding =
+    extensions?.oboeBinding && typeof extensions.oboeBinding === "object"
+      ? (extensions.oboeBinding as Record<string, unknown>)
+      : undefined;
+  const info =
+    oboeBinding?.info && typeof oboeBinding.info === "object"
+      ? (oboeBinding.info as Record<string, unknown>)
+      : undefined;
+  return typeof info?.token === "string" && info.token.trim()
+    ? info.token.trim()
+    : undefined;
 };
 
 const parseX402SignatureHeader = (
@@ -167,6 +214,11 @@ const parseX402SignatureHeader = (
     typeof innerPayload.authorization === "object"
       ? (innerPayload.authorization as ParsedX402Header["authorization"])
       : undefined;
+  const signature =
+    typeof innerPayload?.signature === "string"
+      ? innerPayload.signature.trim()
+      : undefined;
+  const bindingToken = readBindingExtensionToken(parsed);
 
   if (isLegacyV1 || parsed.x402Version === 1) {
     const scheme = typeof parsed.scheme === "string" ? parsed.scheme : "";
@@ -181,6 +233,8 @@ const parseX402SignatureHeader = (
       },
       claimedScheme: scheme,
       claimedNetwork: normalizeNetworkId(network),
+      bindingToken,
+      signature,
       authorization,
     };
   }
@@ -194,6 +248,12 @@ const parseX402SignatureHeader = (
       "x402 v2 payment payload must include accepted requirements.",
     );
   }
+  const resource =
+    parsed.resource && typeof parsed.resource === "object"
+      ? (parsed.resource as Record<string, unknown>)
+      : undefined;
+  const resourceUrl =
+    typeof resource?.url === "string" ? resource.url.trim() : undefined;
 
   return {
     isLegacyV1: false,
@@ -201,14 +261,38 @@ const parseX402SignatureHeader = (
     payloadForFacilitator: parsed,
     claimedScheme: accepted.scheme ?? "",
     claimedNetwork: normalizeNetworkId(accepted.network ?? ""),
+    resourceUrl,
+    bindingToken,
+    signature,
     authorization,
     accepted,
   };
 };
 
+const assertSameEndpointUrl = (claimedUrl: string, expectedUrl: string) => {
+  let claimed: URL;
+  let expected: URL;
+  try {
+    claimed = new URL(claimedUrl);
+    expected = new URL(expectedUrl);
+  } catch {
+    throw new PaymentCredentialError("x402 payment resource URL is invalid.");
+  }
+  if (
+    claimed.origin !== expected.origin ||
+    claimed.pathname !== expected.pathname
+  ) {
+    throw new PaymentCredentialError(
+      "x402 payment resource URL does not match this endpoint.",
+    );
+  }
+};
+
 const assertPayloadMatchesRequirements = (
   parsed: ParsedX402Header,
   requirements: X402Types.PaymentRequirements,
+  expectedResourceUrl: string,
+  nowMs: number,
 ) => {
   if (parsed.claimedScheme !== "exact") {
     throw new PaymentCredentialError("x402 payment scheme must be exact.");
@@ -217,6 +301,9 @@ const assertPayloadMatchesRequirements = (
     throw new PaymentCredentialError(
       `x402 payment network mismatch (expected ${requirements.network}).`,
     );
+  }
+  if (parsed.resourceUrl) {
+    assertSameEndpointUrl(parsed.resourceUrl, expectedResourceUrl);
   }
 
   if (parsed.accepted) {
@@ -237,25 +324,140 @@ const assertPayloadMatchesRequirements = (
     }
   }
 
-  if (parsed.authorization) {
-    if (
-      parsed.authorization.to &&
-      parsed.authorization.to.trim().toLowerCase() !==
-        requirements.payTo.toLowerCase()
-    ) {
-      throw new PaymentCredentialError(
-        "x402 authorization recipient does not match escrow.",
-      );
-    }
-    if (
-      parsed.authorization.value &&
-      parsed.authorization.value !== requirements.amount
-    ) {
-      throw new PaymentCredentialError(
-        "x402 authorization amount does not match required charge.",
-      );
-    }
+  const auth = parsed.authorization;
+  if (!auth) {
+    throw new PaymentCredentialError(
+      "x402 payment payload must include EIP-3009 authorization fields.",
+    );
   }
+  const from = auth.from ? normalizeEvmAddress(auth.from) : null;
+  if (!from) {
+    throw new PaymentCredentialError(
+      "x402 authorization payer address is invalid.",
+    );
+  }
+  const to = auth.to ? normalizeEvmAddress(auth.to) : null;
+  if (!to || to !== requirements.payTo.toLowerCase()) {
+    throw new PaymentCredentialError(
+      "x402 authorization recipient does not match escrow.",
+    );
+  }
+  if (auth.value !== requirements.amount) {
+    throw new PaymentCredentialError(
+      "x402 authorization amount does not match required charge.",
+    );
+  }
+  if (
+    typeof auth.nonce !== "string" ||
+    !HEX_BYTES_PATTERN.test(auth.nonce.trim()) ||
+    auth.nonce.trim().length < 4
+  ) {
+    throw new PaymentCredentialError(
+      "x402 authorization nonce must be a valid hex value.",
+    );
+  }
+  const validAfterRaw = auth.validAfter === undefined ? undefined : String(auth.validAfter);
+  const validBeforeRaw = auth.validBefore === undefined ? undefined : String(auth.validBefore);
+  if (
+    !validAfterRaw ||
+    !validBeforeRaw ||
+    !UINT_STRING_PATTERN.test(validAfterRaw) ||
+    !UINT_STRING_PATTERN.test(validBeforeRaw)
+  ) {
+    throw new PaymentCredentialError(
+      "x402 authorization validity timestamps must be unsigned integers.",
+    );
+  }
+  const nowSeconds = BigInt(Math.floor(nowMs / 1000));
+  const validAfter = BigInt(validAfterRaw);
+  const validBefore = BigInt(validBeforeRaw);
+  if (validBefore <= validAfter) {
+    throw new PaymentCredentialError(
+      "x402 authorization validity window is inverted.",
+    );
+  }
+  if (validAfter > nowSeconds + AUTH_CLOCK_SKEW_SECONDS) {
+    throw new PaymentCredentialError(
+      "x402 authorization is not yet valid.",
+    );
+  }
+  if (validBefore <= nowSeconds) {
+    throw new PaymentCredentialError(
+      "x402 authorization has expired.",
+    );
+  }
+  if (
+    !parsed.signature ||
+    !HEX_BYTES_PATTERN.test(parsed.signature) ||
+    parsed.signature.length % 2 !== 0
+  ) {
+    throw new PaymentCredentialError(
+      "x402 payment signature must be an even-length hex string.",
+    );
+  }
+};
+
+const parseVerifyResponse = (raw: unknown): X402Types.VerifyResponse => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new HttpProblem(
+      "PAYMENT_SETTLEMENT_FAILED",
+      "x402 facilitator returned an invalid verify response.",
+      502,
+    );
+  }
+  const candidate = raw as Record<string, unknown>;
+  if (typeof candidate.isValid !== "boolean") {
+    throw new HttpProblem(
+      "PAYMENT_SETTLEMENT_FAILED",
+      "x402 facilitator verify response omitted isValid.",
+      502,
+    );
+  }
+  return candidate as X402Types.VerifyResponse;
+};
+
+const parseSettleResponse = (
+  raw: unknown,
+  expectedNetwork: string,
+): X402Types.SettleResponse => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new HttpProblem(
+      "PAYMENT_SETTLEMENT_FAILED",
+      "x402 facilitator returned an invalid settle response.",
+      502,
+    );
+  }
+  const candidate = raw as Record<string, unknown>;
+  if (candidate.success !== true) {
+    const reason =
+      typeof candidate.errorMessage === "string"
+        ? candidate.errorMessage
+        : typeof candidate.errorReason === "string"
+          ? candidate.errorReason
+          : "x402 facilitator settlement did not succeed.";
+    throw new HttpProblem("PAYMENT_SETTLEMENT_FAILED", reason, 402);
+  }
+  if (
+    typeof candidate.transaction !== "string" ||
+    !TX_HASH_PATTERN.test(candidate.transaction.trim())
+  ) {
+    throw new HttpProblem(
+      "PAYMENT_SETTLEMENT_FAILED",
+      "x402 facilitator returned a malformed transaction hash.",
+      502,
+    );
+  }
+  if (
+    typeof candidate.network === "string" &&
+    normalizeNetworkId(candidate.network) !== expectedNetwork.toLowerCase()
+  ) {
+    throw new HttpProblem(
+      "PAYMENT_SETTLEMENT_FAILED",
+      `x402 facilitator settled on unexpected network (${candidate.network}).`,
+      402,
+    );
+  }
+  return candidate as X402Types.SettleResponse;
 };
 
 export const verifyAndSettleX402Payment = async (
@@ -267,6 +469,7 @@ export const verifyAndSettleX402Payment = async (
     mimeType?: string;
     config?: X402Config | null;
     fetchImpl?: typeof fetch;
+    nowMs?: number;
   },
 ): Promise<X402VerifiedPayment> => {
   const config =
@@ -279,6 +482,7 @@ export const verifyAndSettleX402Payment = async (
     );
   }
 
+  const nowMs = input.nowMs ?? Date.now();
   const challenge = buildX402Challenge({
     amountBaseUnits: input.amountBaseUnits,
     resourceUrl: input.resourceUrl,
@@ -295,7 +499,44 @@ export const verifyAndSettleX402Payment = async (
   }
 
   const parsed = parseX402SignatureHeader(request, challenge.requirements);
-  assertPayloadMatchesRequirements(parsed, challenge.requirements);
+  assertPayloadMatchesRequirements(
+    parsed,
+    challenge.requirements,
+    input.resourceUrl,
+    nowMs,
+  );
+
+  const headerBinding = request.headers.get(X402_BINDING_HEADER)?.trim();
+  if (
+    headerBinding &&
+    parsed.bindingToken &&
+    headerBinding !== parsed.bindingToken
+  ) {
+    throw new HttpProblem(
+      "INVALID_CHALLENGE",
+      "x402 principal binding token mismatch.",
+      402,
+    );
+  }
+  const rawBindingToken = headerBinding || parsed.bindingToken;
+  let principalUserId: string | undefined;
+  if (rawBindingToken) {
+    const resourcePath = new URL(input.resourceUrl).pathname;
+    const verifiedPrincipal = await verifyX402BindingToken(rawBindingToken, {
+      resourcePath,
+      amountBaseUnits: input.amountBaseUnits,
+      network: config.network,
+      now: nowMs,
+    });
+    if (!verifiedPrincipal) {
+      throw new HttpProblem(
+        "INVALID_CHALLENGE",
+        "x402 principal binding token is invalid or expired.",
+        402,
+      );
+    }
+    principalUserId = verifiedPrincipal;
+  }
 
   const fetchFn = input.fetchImpl ?? globalThis.fetch;
   const authHeaders: Record<string, string> = {
@@ -305,15 +546,14 @@ export const verifyAndSettleX402Payment = async (
       : {}),
   };
 
-  const callFacilitator = async <TResult>(
-    path: "/verify" | "/settle",
-  ): Promise<TResult> => {
+  const callFacilitator = async (path: "/verify" | "/settle"): Promise<unknown> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FACILITATOR_TIMEOUT_MS);
     try {
       const response = await fetchFn(`${config.facilitatorUrl}${path}`, {
         method: "POST",
         headers: authHeaders,
+        redirect: "error",
         body: JSON.stringify({
           x402Version: 2,
           paymentPayload: parsed.payloadForFacilitator,
@@ -329,7 +569,7 @@ export const verifyAndSettleX402Payment = async (
           response.status >= 500 ? 503 : 402,
         );
       }
-      return (await response.json()) as TResult;
+      return await response.json();
     } catch (error) {
       if (error instanceof HttpProblem) {
         throw error;
@@ -344,7 +584,7 @@ export const verifyAndSettleX402Payment = async (
     }
   };
 
-  const verifyResult = await callFacilitator<X402Types.VerifyResponse>("/verify");
+  const verifyResult = parseVerifyResponse(await callFacilitator("/verify"));
   if (!verifyResult.isValid) {
     throw new HttpProblem(
       "INVALID_CHALLENGE",
@@ -355,21 +595,13 @@ export const verifyAndSettleX402Payment = async (
     );
   }
 
-  const settleResult = await callFacilitator<X402Types.SettleResponse>("/settle");
-  if (!settleResult.success || !settleResult.transaction) {
-    throw new HttpProblem(
-      "PAYMENT_SETTLEMENT_FAILED",
-      settleResult.errorMessage ??
-        settleResult.errorReason ??
-        "x402 facilitator settlement did not succeed.",
-      402,
-    );
-  }
+  const settleResult = parseSettleResponse(
+    await callFacilitator("/settle"),
+    config.network,
+  );
 
-  const challengeKeyMaterial =
-    parsed.authorization?.from && parsed.authorization?.nonce
-      ? `${config.network}:${parsed.authorization.from.toLowerCase()}:${parsed.authorization.nonce}`
-      : parsed.rawHeader;
+  const auth = parsed.authorization!;
+  const challengeKeyMaterial = `${config.network.toLowerCase()}:${auth.from!.trim().toLowerCase()}:${auth.nonce!.trim().toLowerCase()}`;
   const challengeId = `x402:${await sha256Hex(challengeKeyMaterial)}`;
   const encodedResponse = X402Header.encodePaymentResponse(settleResult);
 
@@ -378,8 +610,9 @@ export const verifyAndSettleX402Payment = async (
     currencyAddress: config.asset,
     network: config.network,
     challengeId,
-    receiptReference: settleResult.transaction,
-    payer: settleResult.payer ?? verifyResult.payer ?? parsed.authorization?.from,
+    receiptReference: settleResult.transaction.trim().toLowerCase(),
+    payer: settleResult.payer ?? verifyResult.payer ?? auth.from,
+    ...(principalUserId ? { principalUserId } : {}),
     responseHeaders: {
       [X402Types.paymentResponseHeader]: encodedResponse,
       ...(parsed.isLegacyV1

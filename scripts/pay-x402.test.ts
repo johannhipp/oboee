@@ -147,4 +147,96 @@ describe("guarded x402 payment CLI", () => {
       stderr: expect.stringContaining("Refusing payTo"),
     });
   });
+
+  it("signs an x402 payment end-to-end with --binding and verifies PAYMENT-RESPONSE", async () => {
+    let seenSignatureHeader: string | undefined;
+    let seenBindingHeader: string | undefined;
+
+    const paymentRequired = Buffer.from(
+      JSON.stringify({
+        x402Version: 2,
+        resource: {
+          url: "http://127.0.0.1/api/skills/1/content",
+          description: "Purchase skill 1",
+          mimeType: "application/json",
+        },
+        accepts: [
+          {
+            scheme: "exact",
+            network: "eip155:84532",
+            amount: "1000",
+            asset: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+            payTo: ESCROW,
+            maxTimeoutSeconds: 300,
+            extra: {
+              name: "USDC",
+              version: "2",
+              assetTransferMethod: "eip3009",
+            },
+          },
+        ],
+      }),
+    ).toString("base64");
+
+    const settlementHeader = Buffer.from(
+      JSON.stringify({
+        success: true,
+        transaction: `0x${"ab".repeat(32)}`,
+        network: "eip155:84532",
+      }),
+    ).toString("base64");
+
+    const serverUrl = await startMockServer((req) => {
+      if (!req.headers["payment-signature"]) {
+        const headers: Record<string, string> = {
+          "PAYMENT-REQUIRED": paymentRequired,
+        };
+        return {
+          status: 402,
+          headers,
+          body: { status: "payment_required" },
+        };
+      }
+      seenSignatureHeader = req.headers["payment-signature"];
+      seenBindingHeader = req.headers["x-oboe-payment-binding"];
+      const paidHeaders: Record<string, string> = {
+        "PAYMENT-RESPONSE": settlementHeader,
+        "X-Oboe-Access-Token": "tok.sig",
+      };
+      return {
+        status: 200,
+        headers: paidHeaders,
+        body: { status: "ok", contentMarkdown: "# Unlocked Skill" },
+      };
+    });
+
+    const result = await execFileAsync(
+      "node",
+      [
+        script,
+        "--binding",
+        "bound.token.value",
+        "GET",
+        `${serverUrl}/api/skills/1/content`,
+      ],
+      {
+        env: {
+          ...process.env,
+          OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+          OBOE_ASSUME_YES: "true",
+          X402_PAYER_PRIVATE_KEY:
+            "0x1111111111111111111111111111111111111111111111111111111111111111",
+        },
+      },
+    );
+
+    expect(seenSignatureHeader).toBeTruthy();
+    expect(seenBindingHeader).toBe("bound.token.value");
+    expect(result.stderr).toContain("X-Oboe-Access-Token: tok.sig");
+    expect(result.stderr).toContain("PAYMENT-RESPONSE:");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: "ok",
+      contentMarkdown: "# Unlocked Skill",
+    });
+  });
 });

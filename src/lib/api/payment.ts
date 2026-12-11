@@ -50,7 +50,9 @@ export const readVerifiedPayment = (request: Request) => {
     receiptReference = requiredString(
       payloadFields.hash,
       "Paid credential did not include a transaction hash.",
-    );
+    )
+      .trim()
+      .toLowerCase();
   } else if (payloadFields.type === "transaction") {
     const signature = requiredString(
       payloadFields.signature,
@@ -59,7 +61,7 @@ export const readVerifiedPayment = (request: Request) => {
     if (!/^0x[0-9a-fA-F]+$/.test(signature) || signature.length % 2 !== 0) {
       throw new PaymentCredentialError("Paid credential transaction was malformed.");
     }
-    receiptReference = keccak256(signature as `0x${string}`);
+    receiptReference = keccak256(signature as `0x${string}`).toLowerCase();
   } else {
     throw new PaymentCredentialError("Paid credential payload type was unsupported.");
   }

@@ -564,4 +564,45 @@ describe("payment recording", () => {
       }),
     ).rejects.toThrow("INVALID_CURRENCY");
   });
+
+  it("rejects receiptReference replay across distinct challengeIds and half-populated v2 commands", async () => {
+    const t = convexTest({ schema, modules });
+    const rfsId = await insertRfs(t);
+
+    await recordPayment(t, {
+      operation: "fund",
+      resourceId: rfsId,
+      amountBaseUnits: BigInt(10),
+      currencyAddress: TOKEN,
+      paymentProtocol: "mpp",
+      network: "eip155:42431",
+      challengeId: "challenge-first-receipt",
+      receiptReference: `0x${"ff".repeat(32)}`,
+    });
+
+    await expect(
+      recordPayment(t, {
+        operation: "fund",
+        resourceId: rfsId,
+        amountBaseUnits: BigInt(10),
+        currencyAddress: TOKEN,
+        paymentProtocol: "mpp",
+        network: "eip155:42431",
+        challengeId: "challenge-second-receipt",
+        receiptReference: `0x${"FF".repeat(32)}`,
+      }),
+    ).rejects.toThrow("IDEMPOTENCY_CONFLICT");
+
+    await expect(
+      recordPayment(t, {
+        operation: "fund",
+        resourceId: rfsId,
+        amountBaseUnits: BigInt(10),
+        currencyAddress: TOKEN,
+        paymentProtocol: "mpp",
+        challengeId: "challenge-half-v2",
+        receiptReference: `0x${"ee".repeat(32)}`,
+      }),
+    ).rejects.toThrow("INVALID_COMMAND");
+  });
 });

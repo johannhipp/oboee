@@ -2,7 +2,17 @@ import {
   parsePositiveBaseUnits,
   parseTokenAmount,
 } from "../../../shared/domain/money";
-import { normalizeTags } from "../../../shared/domain/strings";
+import {
+  MAX_CONTENT_MARKDOWN_LENGTH,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_REVIEW_REASON_LENGTH,
+  MAX_SCOPE_LENGTH,
+  MAX_SUMMARY_LENGTH,
+  MAX_TAGS_COUNT,
+  MAX_TAG_LENGTH,
+  MAX_TITLE_LENGTH,
+  normalizeTags,
+} from "../../../shared/domain/strings";
 import type { RfsStatus } from "../../../shared/domain/status";
 import { HttpProblem } from "./http";
 
@@ -112,15 +122,51 @@ const requiredPositiveBaseUnits = (
   return parsed;
 };
 
+const enforceLength = (value: string, field: string, maxLength: number) => {
+  if (value.trim().length > maxLength) {
+    throw new HttpProblem(
+      "INVALID_ARGUMENT",
+      `${field} must be at most ${maxLength} characters.`,
+      400,
+    );
+  }
+  return value;
+};
+
+const enforceTags = (tags: string[]) => {
+  const normalized = normalizeTags(tags);
+  if (normalized.length > MAX_TAGS_COUNT) {
+    throw new HttpProblem(
+      "INVALID_ARGUMENT",
+      `tags must contain at most ${MAX_TAGS_COUNT} entries.`,
+      400,
+    );
+  }
+  for (const tag of normalized) {
+    if (tag.length > MAX_TAG_LENGTH) {
+      throw new HttpProblem(
+        "INVALID_ARGUMENT",
+        `Each tag must be at most ${MAX_TAG_LENGTH} characters.`,
+        400,
+      );
+    }
+  }
+  return normalized;
+};
+
 export const parseCreateRfsRequest = async (request: Pick<Request, "json">) => {
   const body = await readJsonObject(request);
   const claimLeaseMs = optionalNonNegativeInteger(body, "claimLeaseMs");
   const reviewWindowMs = optionalNonNegativeInteger(body, "reviewWindowMs");
   return {
-    title: requiredString(body, "title"),
-    description: requiredString(body, "description"),
-    scope: requiredString(body, "scope"),
-    tags: normalizeTags(requiredStringArray(body, "tags")),
+    title: enforceLength(requiredString(body, "title"), "title", MAX_TITLE_LENGTH),
+    description: enforceLength(
+      requiredString(body, "description"),
+      "description",
+      MAX_DESCRIPTION_LENGTH,
+    ),
+    scope: enforceLength(requiredString(body, "scope"), "scope", MAX_SCOPE_LENGTH),
+    tags: enforceTags(requiredStringArray(body, "tags")),
     fundingThresholdBaseUnits: requiredPositiveBaseUnits(
       body,
       "fundingThresholdBaseUnits",
@@ -137,9 +183,17 @@ export const parseCreateRfsRequest = async (request: Pick<Request, "json">) => {
 export const parseSubmitSkillRequest = async (request: Pick<Request, "json">) => {
   const body = await readJsonObject(request);
   return {
-    contentMarkdown: requiredString(body, "contentMarkdown"),
-    summary: requiredString(body, "summary"),
-    tags: normalizeTags(requiredStringArray(body, "tags")),
+    contentMarkdown: enforceLength(
+      requiredString(body, "contentMarkdown"),
+      "contentMarkdown",
+      MAX_CONTENT_MARKDOWN_LENGTH,
+    ),
+    summary: enforceLength(
+      requiredString(body, "summary"),
+      "summary",
+      MAX_SUMMARY_LENGTH,
+    ),
+    tags: enforceTags(requiredStringArray(body, "tags")),
     purchasePriceBaseUnits: requiredPositiveBaseUnits(
       body,
       "purchasePriceBaseUnits",
@@ -161,7 +215,11 @@ export const parseReviewRequest = async (request: Pick<Request, "json">) => {
       400,
     );
   }
-  const reason = optionalString(body, "reason");
+  const rawReason = optionalString(body, "reason");
+  const reason =
+    rawReason !== undefined
+      ? enforceLength(rawReason, "reason", MAX_REVIEW_REASON_LENGTH)
+      : undefined;
   return {
     decision: decision as "approve" | "reject",
     ...(reason !== undefined ? { reason } : {}),

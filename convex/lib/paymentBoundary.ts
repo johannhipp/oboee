@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values";
 
 import type { PaymentProtocol } from "../../shared/domain/status";
+import type { MutationCtx } from "../_generated/server";
 
 type PaymentEventFacts = {
   type: "fund" | "buy";
@@ -46,6 +47,35 @@ export const assertPaymentEventCompatible = (
 
 export const paymentIdempotencyConflict = (): never => {
   throw idempotencyConflict();
+};
+
+export const assertNoReceiptReplay = async (
+  ctx: MutationCtx,
+  params: {
+    challengeId: string;
+    receiptReference: string;
+    network?: string;
+  },
+) => {
+  const existingForReceipt = await ctx.db
+    .query("paymentEvents")
+    .withIndex("by_receiptReference", (query) =>
+      query.eq("receiptReference", params.receiptReference),
+    )
+    .collect();
+
+  for (const existing of existingForReceipt) {
+    if (existing.challengeId === params.challengeId) {
+      continue;
+    }
+    if (
+      !existing.network ||
+      !params.network ||
+      existing.network === params.network
+    ) {
+      throw idempotencyConflict();
+    }
+  }
 };
 
 export type PaymentPrincipal =

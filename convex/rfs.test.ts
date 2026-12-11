@@ -4,6 +4,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 
 import { applyContributionPayment } from "./contributions";
+import { aggregateEarningsByAsset } from "./users";
 import {
   cancelRfsForUser,
   claimRfsForUser,
@@ -349,5 +350,89 @@ describe("RFS lifecycle and anti-abuse algorithms", () => {
       finalizeReviewImpl(ctx, rfsId, t0 + 400 + reviewWindowMs + 1),
     );
     expect(finalized.nextState).toBe("published");
+  });
+
+  it("handles mixed-rail MPP and x402 funding pools with per-protocol earnings attribution", async () => {
+    const t = convexTest({ schema, modules });
+    const t0 = 1_700_000_000_000;
+    const BASE_SEPOLIA_USDC = "0x036cbd53842c5426634e7929541ec2318f3dcf7e";
+
+    const { rfsId } = await t.run(async (ctx) => {
+      const created = await createRfsForUser(ctx, "author-1", {
+        title: "Mixed rail RFS",
+        description: "Test description",
+        scope: "Test scope",
+        tags: ["security"],
+        fundingThresholdBaseUnits: BigInt(100),
+        minimumContributionBaseUnits: BigInt(50),
+        fundingTokenAddress: TOKEN,
+      });
+      await applyContributionPayment(
+        ctx,
+        {
+          rfsId: created.rfsId,
+          amountBaseUnits: BigInt(50),
+          currencyAddress: TOKEN,
+          network: "eip155:42431",
+          paymentProtocol: "mpp",
+          challengeId: "mixed-mpp-1",
+          receiptReference: `0x${"11".repeat(32)}`,
+        },
+        { kind: "user", userId: "backer-mpp" },
+      );
+      await applyContributionPayment(
+        ctx,
+        {
+          rfsId: created.rfsId,
+          amountBaseUnits: BigInt(50),
+          currencyAddress: BASE_SEPOLIA_USDC,
+          network: "eip155:84532",
+          paymentProtocol: "x402",
+          challengeId: "mixed-x402-1",
+          receiptReference: `0x${"22".repeat(32)}`,
+        },
+        { kind: "user", userId: "backer-x402" },
+      );
+      return created;
+    });
+
+    await t.run((ctx) => claimRfsForUser(ctx, "claimant-mixed", rfsId, t0));
+    await t.run((ctx) =>
+      submitRfsForUser(
+        ctx,
+        "claimant-mixed",
+        {
+          rfsId,
+          contentMarkdown: VALID_MARKDOWN,
+          summary: VALID_SUMMARY,
+          tags: ["security"],
+          purchasePriceBaseUnits: BigInt(50),
+        },
+        t0 + 100,
+      ),
+    );
+    const review = await t.run((ctx) =>
+      reviewRfsForUser(
+        ctx,
+        "backer-x402",
+        { rfsId, decision: "approve" },
+        t0 + 200,
+      ),
+    );
+    expect(review.nextState).toBe("published");
+
+    const { entries, grants } = await t.run(async (ctx) => ({
+      entries: await ctx.db.query("earningEntries").collect(),
+      grants: await ctx.db.query("accessGrants").collect(),
+    }));
+
+    expect(grants.map((g) => g.userId).sort()).toEqual([
+      "backer-mpp",
+      "backer-x402",
+    ]);
+    expect(entries).toHaveLength(2);
+    const summary = aggregateEarningsByAsset(entries);
+    expect(summary).toHaveLength(2);
+    expect(summary.map((s) => s.paymentProtocol).sort()).toEqual(["mpp", "x402"]);
   });
 });

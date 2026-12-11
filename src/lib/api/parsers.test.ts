@@ -62,4 +62,22 @@ describe("API request parsers", () => {
       requireIdempotencyKey(new Headers({ "Idempotency-Key": " retry-1 " })),
     ).toBe("retry-1");
   });
+
+  it("enforces bounded input lengths on titles and tags", async () => {
+    const oversizedRequest = new Request("https://oboe.test/api/rfs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "x".repeat(201),
+        description: "Description",
+        scope: "Scope",
+        tags: ["security"],
+        fundingThresholdBaseUnits: "9000",
+        minimumContributionBaseUnits: "1",
+      }),
+    });
+    await expect(parseCreateRfsRequest(oversizedRequest)).rejects.toThrow(
+      "title must be at most 200",
+    );
+  });
 });

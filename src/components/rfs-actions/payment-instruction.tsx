@@ -47,6 +47,16 @@ export function PaymentInstructionCard({
         >
           copy payment command
         </CopyButton>
+        {instruction.x402Command ? (
+          <CopyButton
+            text={instruction.x402Command}
+            label="Copy x402 payment command"
+            showIcon={false}
+            className="border border-gray-300 bg-white font-mono text-xs px-3 py-1.5 rounded-md"
+          >
+            copy x402 command
+          </CopyButton>
+        ) : null}
         <button
           type="button"
           onClick={onCheck}

@@ -15,9 +15,15 @@ type PaymentRequest = {
 
 const shellQuote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`;
 
-const buildX402Command = (request: PaymentRequest) => {
+const buildX402Command = (
+  request: PaymentRequest,
+  bindingToken?: string | null,
+) => {
   const parts = [
     "node scripts/pay-x402.mjs",
+    ...(bindingToken?.trim()
+      ? [`--binding ${shellQuote(bindingToken.trim())}`]
+      : []),
     request.method,
     shellQuote(request.url),
     ...(request.jsonBody ? [shellQuote(JSON.stringify(request.jsonBody))] : []),
@@ -34,6 +40,7 @@ export const paymentInstructionFromResponse = (
   }
   const challenge = response.headers.get("WWW-Authenticate");
   const x402Challenge = response.headers.get("PAYMENT-REQUIRED");
+  const bindingToken = response.headers.get("X-Oboe-Payment-Binding");
   if (!challenge && !x402Challenge) {
     throw new Error("The payment service returned an invalid challenge.");
   }
@@ -45,11 +52,13 @@ export const paymentInstructionFromResponse = (
         url: request.url,
         ...(request.jsonBody ? { jsonBody: request.jsonBody } : {}),
       })
-    : buildX402Command(request);
+    : buildX402Command(request, bindingToken);
 
   return {
     intent: request.intent,
     command,
-    ...(x402Challenge ? { x402Command: buildX402Command(request) } : {}),
+    ...(x402Challenge
+      ? { x402Command: buildX402Command(request, bindingToken) }
+      : {}),
   };
 };

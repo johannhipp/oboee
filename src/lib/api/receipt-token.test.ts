@@ -25,7 +25,9 @@ describe("anonymous buyer receipt access token", () => {
       iat: 1_700_000_000_000,
     });
 
-    await expect(verifyReceiptAccessToken(token, "skill-123")).resolves.toEqual({
+    await expect(
+      verifyReceiptAccessToken(token, "skill-123", 1_700_000_000_500),
+    ).resolves.toEqual({
       v: 1,
       skillId: "skill-123",
       purchaseId: "purchase-456",
@@ -33,12 +35,15 @@ describe("anonymous buyer receipt access token", () => {
       iat: 1_700_000_000_000,
     });
 
-    // Rejects wrong skillId or tampered signature.
+    // Rejects wrong skillId, tampered signature, or far-future iat.
     await expect(
-      verifyReceiptAccessToken(token, "skill-other"),
+      verifyReceiptAccessToken(token, "skill-other", 1_700_000_000_500),
     ).resolves.toBeNull();
     await expect(
-      verifyReceiptAccessToken(`${token}x`, "skill-123"),
+      verifyReceiptAccessToken(`${token}x`, "skill-123", 1_700_000_000_500),
+    ).resolves.toBeNull();
+    await expect(
+      verifyReceiptAccessToken(token, "skill-123", 1_699_000_000_000),
     ).resolves.toBeNull();
   });
 });

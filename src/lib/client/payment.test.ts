@@ -28,4 +28,23 @@ describe("instruction payment client", () => {
       }),
     ).toBeNull();
   });
+
+  it("propagates X-Oboe-Payment-Binding into the x402 command", () => {
+    const response = new Response(null, {
+      status: 402,
+      headers: {
+        "WWW-Authenticate": "Payment challenge",
+        "PAYMENT-REQUIRED": "encoded-x402",
+        "X-Oboe-Payment-Binding": "bind.tok",
+      },
+    });
+    const instruction = paymentInstructionFromResponse(response, {
+      intent: "fund",
+      method: "POST",
+      url: "https://oboe.test/api/rfs/id/fund",
+      jsonBody: { amount: "0.003" },
+    });
+
+    expect(instruction?.x402Command).toContain("--binding 'bind.tok'");
+  });
 });

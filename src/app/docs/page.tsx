@@ -50,7 +50,7 @@ export default function DocsPage() {
                         {route.auth === "required" ? "auth" : "auth-aware"}
                       </span>
                     )}
-                    {route.payment === "mpp" && (
+                    {route.payment !== "none" && (
                       <span className="text-[10px] font-semibold uppercase leading-none px-1.5 py-0.5 rounded-full ring-1 ring-purple-300 text-purple-700 bg-purple-50">
                         mpp + x402
                       </span>

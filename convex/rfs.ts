@@ -12,7 +12,18 @@ import {
 import {
   isAllowedFundingTokenForMode,
 } from "../shared/domain/networks";
-import { normalizeTags } from "../shared/domain/strings";
+import type { PaymentProtocol } from "../shared/domain/status";
+import {
+  MAX_CONTENT_MARKDOWN_LENGTH,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_REVIEW_REASON_LENGTH,
+  MAX_SCOPE_LENGTH,
+  MAX_SUMMARY_LENGTH,
+  MAX_TAGS_COUNT,
+  MAX_TAG_LENGTH,
+  MAX_TITLE_LENGTH,
+  normalizeTags,
+} from "../shared/domain/strings";
 import { authComponent } from "./auth";
 import { requireAuthedUserId } from "./lib/auth";
 import { recordEarning } from "./lib/earnings";
@@ -86,6 +97,7 @@ export const finalizePublication = async (
     {
       currencyAddress: string;
       network?: string;
+      paymentProtocol?: PaymentProtocol;
       grossAmountBaseUnits: bigint;
     }
   >();
@@ -94,7 +106,7 @@ export const finalizePublication = async (
     if (contribution.status !== "accepted") {
       continue;
     }
-    const assetKey = `${contribution.currencyAddress.toLowerCase()}|${contribution.network ?? ""}`;
+    const assetKey = `${contribution.currencyAddress.toLowerCase()}|${contribution.network ?? ""}|${contribution.paymentProtocol ?? ""}`;
     const currentAsset = earningsByAsset.get(assetKey);
     if (currentAsset) {
       currentAsset.grossAmountBaseUnits += contribution.amountBaseUnits;
@@ -102,6 +114,9 @@ export const finalizePublication = async (
       earningsByAsset.set(assetKey, {
         currencyAddress: contribution.currencyAddress.toLowerCase(),
         ...(contribution.network ? { network: contribution.network } : {}),
+        ...(contribution.paymentProtocol
+          ? { paymentProtocol: contribution.paymentProtocol }
+          : {}),
         grossAmountBaseUnits: contribution.amountBaseUnits,
       });
     }
@@ -134,11 +149,15 @@ export const finalizePublication = async (
     }
   }
 
+  const singleAsset =
+    earningsByAsset.size === 1
+      ? Array.from(earningsByAsset.values())[0]
+      : undefined;
   const singleDefaultAsset =
-    earningsByAsset.size === 1 &&
-    Array.from(earningsByAsset.values())[0]?.currencyAddress ===
-      rfs.fundingTokenAddress &&
-    !Array.from(earningsByAsset.values())[0]?.network;
+    Boolean(singleAsset) &&
+    singleAsset!.currencyAddress === rfs.fundingTokenAddress &&
+    !singleAsset!.network &&
+    !singleAsset!.paymentProtocol;
 
   for (const asset of earningsByAsset.values()) {
     await recordEarning(ctx, {
@@ -148,6 +167,7 @@ export const finalizePublication = async (
             rfs._id,
             asset.currencyAddress,
             asset.network,
+            asset.paymentProtocol,
           ),
       rfsId: rfs._id,
       researcherUserId: skill.authorUserId,
@@ -155,6 +175,7 @@ export const finalizePublication = async (
       grossAmountBaseUnits: asset.grossAmountBaseUnits,
       currencyAddress: asset.currencyAddress,
       ...(asset.network ? { network: asset.network } : {}),
+      ...(asset.paymentProtocol ? { paymentProtocol: asset.paymentProtocol } : {}),
     });
   }
 
@@ -191,14 +212,38 @@ export const createRfsForUser = async (
   if (!title) {
     throw new ConvexError({ code: "INVALID_TITLE", message: "Title is required." });
   }
+  if (title.length > MAX_TITLE_LENGTH) {
+    throw new ConvexError({
+      code: "INVALID_TITLE",
+      message: `Title must be at most ${MAX_TITLE_LENGTH} characters.`,
+    });
+  }
   if (!description) {
     throw new ConvexError({
       code: "INVALID_DESCRIPTION",
       message: "Description is required.",
     });
   }
+  if (description.length > MAX_DESCRIPTION_LENGTH) {
+    throw new ConvexError({
+      code: "INVALID_DESCRIPTION",
+      message: `Description must be at most ${MAX_DESCRIPTION_LENGTH} characters.`,
+    });
+  }
   if (!scope) {
     throw new ConvexError({ code: "INVALID_SCOPE", message: "Scope is required." });
+  }
+  if (scope.length > MAX_SCOPE_LENGTH) {
+    throw new ConvexError({
+      code: "INVALID_SCOPE",
+      message: `Scope must be at most ${MAX_SCOPE_LENGTH} characters.`,
+    });
+  }
+  if (tags.length > MAX_TAGS_COUNT || tags.some((tag) => tag.length > MAX_TAG_LENGTH)) {
+    throw new ConvexError({
+      code: "INVALID_TAGS",
+      message: `Tags must contain at most ${MAX_TAGS_COUNT} items of up to ${MAX_TAG_LENGTH} characters.`,
+    });
   }
   if (args.fundingThresholdBaseUnits < BigInt(1)) {
     throw new ConvexError({
@@ -547,7 +592,25 @@ export const submitRfsForUser = async (
     args.contentMarkdown,
     args.summary,
   );
+  if (summary.length > MAX_SUMMARY_LENGTH) {
+    throw new ConvexError({
+      code: "INVALID_SUMMARY",
+      message: `Skill summary must be at most ${MAX_SUMMARY_LENGTH} characters.`,
+    });
+  }
+  if (contentMarkdown.length > MAX_CONTENT_MARKDOWN_LENGTH) {
+    throw new ConvexError({
+      code: "INVALID_CONTENT",
+      message: `Skill content must be at most ${MAX_CONTENT_MARKDOWN_LENGTH} characters.`,
+    });
+  }
   const tags = normalizeTags(args.tags);
+  if (tags.length > MAX_TAGS_COUNT || tags.some((tag) => tag.length > MAX_TAG_LENGTH)) {
+    throw new ConvexError({
+      code: "INVALID_TAGS",
+      message: `Tags must contain at most ${MAX_TAGS_COUNT} items of up to ${MAX_TAG_LENGTH} characters.`,
+    });
+  }
 
   const maxPaymentBaseUnits = getMaxPaymentBaseUnitsForEnv(getNetworkMode());
   if (args.purchasePriceBaseUnits < BigInt(1)) {
@@ -729,6 +792,12 @@ export const reviewRfsForUser = async (
   }
 
   const reason = args.reason?.trim() || undefined;
+  if (reason && reason.length > MAX_REVIEW_REASON_LENGTH) {
+    throw new ConvexError({
+      code: "INVALID_ARGUMENT",
+      message: `Review reason must be at most ${MAX_REVIEW_REASON_LENGTH} characters.`,
+    });
+  }
   const existingSkillDecisions = await ctx.db
     .query("reviewDecisions")
     .withIndex("by_skill", (q) => q.eq("skillId", skill._id))
