@@ -9,12 +9,14 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { MAX_MVP_PAYMENT_BASE_UNITS } from "../shared/domain/money";
+import {
+  isAllowedFundingTokenForMode,
+} from "../shared/domain/networks";
 import { normalizeTags } from "../shared/domain/strings";
-import { TEMPO_MODERATO_PATH_USD } from "../shared/domain/tempo";
 import { authComponent } from "./auth";
 import { requireAuthedUserId } from "./lib/auth";
 import { recordEarning } from "./lib/earnings";
+import { getMaxPaymentBaseUnitsForEnv, getNetworkMode } from "./lib/env";
 import {
   canCancelRfs,
   canClaimRfs,
@@ -210,10 +212,12 @@ export const createRfsForUser = async (
       message: "Minimum contribution must be at least 1 base unit.",
     });
   }
-  if (args.minimumContributionBaseUnits > MAX_MVP_PAYMENT_BASE_UNITS) {
+  const networkMode = getNetworkMode();
+  const maxPaymentBaseUnits = getMaxPaymentBaseUnitsForEnv(networkMode);
+  if (args.minimumContributionBaseUnits > maxPaymentBaseUnits) {
     throw new ConvexError({
       code: "INVALID_MINIMUM_CONTRIBUTION",
-      message: "Minimum contribution must not exceed 9000 testnet base units.",
+      message: `Minimum contribution must not exceed ${maxPaymentBaseUnits.toString()} base units.`,
     });
   }
   if (args.minimumContributionBaseUnits > args.fundingThresholdBaseUnits) {
@@ -222,10 +226,10 @@ export const createRfsForUser = async (
       message: "Minimum contribution cannot exceed funding threshold.",
     });
   }
-  if (fundingTokenAddress !== TEMPO_MODERATO_PATH_USD) {
+  if (!isAllowedFundingTokenForMode(fundingTokenAddress, networkMode)) {
     throw new ConvexError({
       code: "INVALID_TOKEN_ADDRESS",
-      message: "Funding token must be Tempo Moderato pathUSD.",
+      message: `Funding token is not permitted in ${networkMode} mode.`,
     });
   }
 
@@ -545,16 +549,17 @@ export const submitRfsForUser = async (
   );
   const tags = normalizeTags(args.tags);
 
+  const maxPaymentBaseUnits = getMaxPaymentBaseUnitsForEnv(getNetworkMode());
   if (args.purchasePriceBaseUnits < BigInt(1)) {
     throw new ConvexError({
       code: "INVALID_PRICE",
       message: "Purchase price must be at least 1 base unit.",
     });
   }
-  if (args.purchasePriceBaseUnits > MAX_MVP_PAYMENT_BASE_UNITS) {
+  if (args.purchasePriceBaseUnits > maxPaymentBaseUnits) {
     throw new ConvexError({
       code: "INVALID_PRICE",
-      message: "Purchase price must not exceed 9000 testnet base units.",
+      message: `Purchase price must not exceed ${maxPaymentBaseUnits.toString()} base units.`,
     });
   }
 

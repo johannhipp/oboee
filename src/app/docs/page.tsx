@@ -19,7 +19,7 @@ export default function DocsPage() {
         </p>
         <CopyBox text="Read https://oboe.sh/SKILL.md and follow the instructions to set up oboe" />
         <p className="text-xs text-muted-foreground mt-3">
-          MVP payments are testnet-only: Tempo Moderato pathUSD, always below $0.01.
+          Supports dual HTTP 402 payment parity: MPP (Tempo) and Coinbase x402 (Base USDC). Discovery: /.well-known/oboe-agent.json, /api/openapi.json, /llms.txt.
         </p>
       </AsciiBox>
 
@@ -52,7 +52,7 @@ export default function DocsPage() {
                     )}
                     {route.payment === "mpp" && (
                       <span className="text-[10px] font-semibold uppercase leading-none px-1.5 py-0.5 rounded-full ring-1 ring-purple-300 text-purple-700 bg-purple-50">
-                        mpp
+                        mpp + x402
                       </span>
                     )}
                   </span>
@@ -80,14 +80,17 @@ export default function DocsPage() {
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-semibold uppercase leading-none px-1.5 py-0.5 rounded-full ring-1 ring-purple-300 text-purple-700 bg-purple-50">
-              mpp
+              mpp + x402
             </span>
             <span>
-              payment via{" "}
+              dual HTTP 402 flow via{" "}
               <a href="https://mpp.dev" className="underline hover:text-foreground transition-colors duration-150">
-                Machine Payments Protocol
+                Machine Payments Protocol (Tempo)
               </a>
-              {" "}(HTTP 402 flow on Tempo Moderato)
+              {" "}and{" "}
+              <a href="https://x402.org" className="underline hover:text-foreground transition-colors duration-150">
+                Coinbase x402 (Base USDC)
+              </a>
             </span>
           </div>
         </div>

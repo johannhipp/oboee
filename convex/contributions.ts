@@ -1,7 +1,9 @@
 import { ConvexError } from "convex/values";
 
 import type { MutationCtx } from "./_generated/server";
+import { isAllowedCurrencyForMode } from "../shared/domain/networks";
 import type { PaymentProtocol } from "../shared/domain/status";
+import { getNetworkMode } from "./lib/env";
 import {
   assertPaymentEventCompatible,
   paymentIdempotencyConflict,
@@ -184,10 +186,19 @@ export const applyContributionPayment = async (
       message: "Contribution amount is below the minimum contribution.",
     });
   }
-  if (!args.paymentProtocol && currencyAddress !== rfs.fundingTokenAddress) {
+  const networkMode = getNetworkMode();
+  if (
+    !isAllowedCurrencyForMode(
+      currencyAddress,
+      network,
+      args.paymentProtocol,
+      networkMode,
+    ) ||
+    (!args.paymentProtocol && currencyAddress !== rfs.fundingTokenAddress)
+  ) {
     throw new ConvexError({
       code: "INVALID_CURRENCY",
-      message: "Contribution currency does not match RFS funding token.",
+      message: `Contribution currency is not valid for ${networkMode} mode.`,
     });
   }
 

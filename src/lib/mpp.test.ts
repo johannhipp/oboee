@@ -105,4 +105,29 @@ describe("MPP testnet configuration", () => {
       methodDetails: { chainId: TEMPO_MODERATO_CHAIN_ID },
     });
   });
+
+  it("requires explicit OBOE_MAINNET_CONFIRMED=true for mainnet and supports Tempo Mainnet when confirmed", async () => {
+    process.env.OBOE_NETWORK_MODE = "mainnet";
+    process.env.MPP_NETWORK = "tempo-mainnet";
+    process.env.MPP_RECIPIENT_ESCROW_ADDRESS =
+      "0x1111111111111111111111111111111111111111";
+    process.env.MPP_FUNDING_TOKEN_ADDRESS =
+      "0x20c000000000000000000000b9537d11c60e8b50";
+    process.env.MPP_SECRET_KEY = "0123456789abcdef0123456789abcdef";
+    process.env.OBOE_SERVER_COMMAND_SECRET =
+      "abcdef0123456789abcdef0123456789";
+
+    let mod = await import("./mpp");
+    expect(() => mod.getMppx()).toThrow("OBOE_MAINNET_CONFIRMED=true");
+
+    vi.resetModules();
+    process.env.OBOE_MAINNET_CONFIRMED = "true";
+    mod = await import("./mpp");
+    expect(mod.getActiveMppNetworkInfo()).toMatchObject({
+      mode: "mainnet",
+      chainId: 4217,
+      caip2: "eip155:4217",
+      testnet: false,
+    });
+  });
 });

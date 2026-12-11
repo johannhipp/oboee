@@ -1,5 +1,10 @@
 import { ConvexError } from "convex/values";
 
+import {
+  getNetworkProfile,
+  type NetworkMode,
+} from "../../shared/domain/networks";
+
 const configurationError = (message: string): never => {
   throw new ConvexError({ code: "CONFIGURATION_ERROR", message });
 };
@@ -14,6 +19,36 @@ export const getConvexSiteUrl = () => {
   } catch {
     return configurationError("SITE_URL must be a valid URL.");
   }
+};
+
+export const getNetworkMode = (): NetworkMode => {
+  const raw = process.env.OBOE_NETWORK_MODE?.trim().toLowerCase();
+  if (!raw || raw === "testnet") {
+    return "testnet";
+  }
+  if (raw === "mainnet") {
+    if (process.env.OBOE_MAINNET_CONFIRMED?.trim() !== "true") {
+      return configurationError(
+        "OBOE_MAINNET_CONFIRMED=true is required when OBOE_NETWORK_MODE=mainnet.",
+      );
+    }
+    return "mainnet";
+  }
+  return configurationError('OBOE_NETWORK_MODE must be "testnet" or "mainnet".');
+};
+
+export const getMaxPaymentBaseUnitsForEnv = (mode: NetworkMode): bigint => {
+  const defaultCap = getNetworkProfile(mode).defaultMaxPaymentBaseUnits;
+  const rawOverride = process.env.OBOE_MAX_PAYMENT_BASE_UNITS?.trim();
+  if (!rawOverride) {
+    return defaultCap;
+  }
+  if (!/^[1-9]\d*$/.test(rawOverride)) {
+    return configurationError(
+      "OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer.",
+    );
+  }
+  return BigInt(rawOverride);
 };
 
 export const getServerCommandSecret = () => {

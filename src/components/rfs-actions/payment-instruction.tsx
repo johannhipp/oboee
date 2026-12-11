@@ -17,7 +17,7 @@ export function PaymentInstructionCard({
   return (
     <div className="space-y-2 border border-amber-300 bg-amber-50 rounded-md p-3">
       <p className="text-xs font-mono leading-relaxed">
-        Tempo Moderato only. This command signs the exact challenge and transfers testnet pathUSD.
+        MPP (Tempo) or x402 (Base). Review the challenge before signing and transferring funds.
       </p>
       <pre
         className="text-[11px] whitespace-pre-wrap break-all overflow-x-auto rounded bg-white border border-amber-200 p-2"
@@ -25,6 +25,19 @@ export function PaymentInstructionCard({
       >
         {instruction.command}
       </pre>
+      {instruction.x402Command ? (
+        <div className="space-y-1">
+          <p className="text-[11px] font-mono text-muted-foreground">
+            Or pay with Coinbase x402 (USDC on Base):
+          </p>
+          <pre
+            className="text-[11px] whitespace-pre-wrap break-all overflow-x-auto rounded bg-white border border-amber-200 p-2"
+            aria-label="x402 payment command"
+          >
+            {instruction.x402Command}
+          </pre>
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <CopyButton
           text={instruction.command}

@@ -1,7 +1,10 @@
 import { api } from "../../../../convex/_generated/api";
 import { fetchAuthMutation } from "@/lib/auth-server";
-import { getMppFundingTokenAddress } from "@/lib/mpp";
-import { isMvpPaymentBaseUnits } from "@/lib/tempo";
+import {
+  getActiveMaxPaymentBaseUnits,
+  getMppFundingTokenAddress,
+} from "@/lib/mpp";
+import { isPaymentBaseUnitsWithinCap } from "@/lib/tempo";
 
 import {
   okWrite,
@@ -15,10 +18,11 @@ export async function POST(request: Request) {
   try {
     await requireAuthenticatedRoute();
     const body = await parseCreateRfsRequest(request);
-    if (!isMvpPaymentBaseUnits(body.minimumContributionBaseUnits)) {
+    const maxBaseUnits = getActiveMaxPaymentBaseUnits();
+    if (!isPaymentBaseUnitsWithinCap(body.minimumContributionBaseUnits, maxBaseUnits)) {
       return problem(
         "INVALID_MINIMUM_CONTRIBUTION",
-        "Minimum contribution must be 1..9000 testnet base units.",
+        `Minimum contribution must be 1..${maxBaseUnits.toString()} base units.`,
         400,
       );
     }

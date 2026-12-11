@@ -76,6 +76,11 @@ export const formatTokenBaseUnits = (
 export const isMvpPaymentBaseUnits = (value: bigint) =>
   value >= BigInt(1) && value <= MAX_MVP_PAYMENT_BASE_UNITS;
 
+export const isPaymentBaseUnitsWithinCap = (
+  value: bigint,
+  maxBaseUnits: bigint,
+) => value >= BigInt(1) && value <= maxBaseUnits;
+
 export const splitPlatformFee = (grossAmountBaseUnits: bigint) => {
   const platformFeeBaseUnits = grossAmountBaseUnits / BigInt(100);
   const netAmountBaseUnits = grossAmountBaseUnits - platformFeeBaseUnits;

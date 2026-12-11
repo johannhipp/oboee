@@ -20,25 +20,43 @@ type TestPaymentCommand = {
   challengeId: string;
   receiptReference: string;
   principalUserId?: string;
+  paymentProtocol?: "mpp" | "x402";
+  network?: string;
   issuedAt: number;
   expiresAt: number;
   nonce: string;
 };
 
 const canonicalizeTestCommand = (command: TestPaymentCommand) =>
-  JSON.stringify([
-    "oboe-payment-v1",
-    command.operation,
-    command.resourceId,
-    command.amountBaseUnits,
-    command.currencyAddress,
-    command.challengeId,
-    command.receiptReference,
-    command.principalUserId ?? "",
-    command.issuedAt,
-    command.expiresAt,
-    command.nonce,
-  ]);
+  command.paymentProtocol !== undefined || command.network !== undefined
+    ? JSON.stringify([
+        "oboe-payment-v2",
+        command.operation,
+        command.resourceId,
+        command.amountBaseUnits,
+        command.currencyAddress,
+        command.challengeId,
+        command.receiptReference,
+        command.principalUserId ?? "",
+        command.paymentProtocol ?? "",
+        command.network ?? "",
+        command.issuedAt,
+        command.expiresAt,
+        command.nonce,
+      ])
+    : JSON.stringify([
+        "oboe-payment-v1",
+        command.operation,
+        command.resourceId,
+        command.amountBaseUnits,
+        command.currencyAddress,
+        command.challengeId,
+        command.receiptReference,
+        command.principalUserId ?? "",
+        command.issuedAt,
+        command.expiresAt,
+        command.nonce,
+      ]);
 
 const signTestCommand = async (command: TestPaymentCommand) => {
   const key = await crypto.subtle.importKey(
@@ -66,6 +84,8 @@ type PaymentTestArgs = {
   challengeId: string;
   receiptReference: string;
   principalUserId?: string;
+  paymentProtocol?: "mpp" | "x402";
+  network?: string;
   issuedAt?: number;
   expiresAt?: number;
   nonce?: string;
@@ -81,6 +101,8 @@ const createTestEnvelope = async (args: PaymentTestArgs) => {
     challengeId: args.challengeId,
     receiptReference: args.receiptReference,
     ...(args.principalUserId ? { principalUserId: args.principalUserId } : {}),
+    ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
+    ...(args.network ? { network: args.network } : {}),
     issuedAt,
     expiresAt: args.expiresAt ?? issuedAt + 30_000,
     nonce: args.nonce ?? `nonce-${args.challengeId}`,
@@ -506,6 +528,39 @@ describe("payment recording", () => {
         currencyAddress: "0x1111111111111111111111111111111111111111",
         challengeId: "challenge-bad-currency",
         receiptReference: "0xbad-currency",
+      }),
+    ).rejects.toThrow("INVALID_CURRENCY");
+  });
+
+  it("accepts Base Sepolia USDC via x402 in testnet mode and rejects Base Mainnet USDC in testnet mode", async () => {
+    const t = convexTest({ schema, modules });
+    const rfsId = await insertRfs(t);
+
+    const x402Fund = await recordPayment(t, {
+      operation: "fund",
+      resourceId: rfsId,
+      amountBaseUnits: BigInt(50),
+      currencyAddress: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+      paymentProtocol: "x402",
+      network: "eip155:84532",
+      challengeId: "x402:sepolia-fund",
+      receiptReference: "0xbasesepolia",
+    });
+    expect(x402Fund).toMatchObject({
+      operation: "fund",
+      outcome: "accepted",
+    });
+
+    await expect(
+      recordPayment(t, {
+        operation: "fund",
+        resourceId: rfsId,
+        amountBaseUnits: BigInt(50),
+        currencyAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        paymentProtocol: "x402",
+        network: "eip155:8453",
+        challengeId: "x402:mainnet-rejected-in-testnet",
+        receiptReference: "0xbasemainnet",
       }),
     ).rejects.toThrow("INVALID_CURRENCY");
   });

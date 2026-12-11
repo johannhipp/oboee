@@ -2,15 +2,15 @@ import { fetchMutation, fetchQuery } from "convex/nextjs";
 
 import { api } from "../../../../../../convex/_generated/api";
 import { ok, problem, responseFromError } from "@/lib/api/http";
-import { readVerifiedPayment } from "@/lib/api/payment";
 import {
   createReceiptAccessToken,
   verifyReceiptAccessToken,
 } from "@/lib/api/receipt-token";
 import { getToken } from "@/lib/auth-server";
-import { getMppx } from "@/lib/mpp";
+import { getActiveMaxPaymentBaseUnits } from "@/lib/mpp";
+import { handlePaidRequest } from "@/lib/payments/gateway";
 import { createSignedPaymentServerCommand } from "@/lib/server-command";
-import { isMvpPaymentBaseUnits } from "@/lib/tempo";
+import { isPaymentBaseUnitsWithinCap } from "@/lib/tempo";
 import { formatTokenBaseUnits } from "../../../../../../shared/domain/money";
 
 export async function GET(
@@ -70,67 +70,78 @@ export async function GET(
       return problem("INVALID_STATE", "Skill is not available for purchase.", 409);
     }
 
-    if (!isMvpPaymentBaseUnits(access.skill.purchasePriceBaseUnits)) {
+    const maxBaseUnits = getActiveMaxPaymentBaseUnits();
+    if (!isPaymentBaseUnitsWithinCap(access.skill.purchasePriceBaseUnits, maxBaseUnits)) {
       return problem(
         "INVALID_STATE",
-        "This listing is outside the MVP testnet purchase range.",
+        `This listing is outside the active payment cap (${maxBaseUnits.toString()} base units).`,
         409,
       );
     }
+
     const chargeAmount = formatTokenBaseUnits(
       access.skill.purchasePriceBaseUnits,
       { minimumFractionDigits: 0 },
     );
-    const paidHandler = getMppx().charge({
-      amount: chargeAmount,
+
+    return handlePaidRequest({
+      request,
+      amountDecimal: chargeAmount,
+      amountBaseUnits: access.skill.purchasePriceBaseUnits,
       description: `Purchase skill ${id}`,
-      ...(access.viewerUserId ? { externalId: access.viewerUserId } : {}),
-    })(async (paidRequest: Request) => {
-      const payment = readVerifiedPayment(paidRequest);
-      const envelope = await createSignedPaymentServerCommand({
-        operation: "purchase",
-        resourceId: id,
-        amountBaseUnits: payment.amountBaseUnits,
-        currencyAddress: payment.currencyAddress,
-        challengeId: payment.challengeId,
-        receiptReference: payment.receiptReference,
-        paymentProtocol: "mpp",
-        ...(payment.principalUserId
-          ? { principalUserId: payment.principalUserId }
-          : {}),
-      });
-      const purchase = await fetchMutation(
-        api.paymentIngress.record,
-        envelope,
-        convexOptions,
-      );
-      if (purchase.operation !== "purchase") {
-        throw new Error("Payment ingress returned the wrong operation.");
-      }
+      ...(access.viewerUserId
+        ? {
+            externalId: access.viewerUserId,
+            principalUserId: access.viewerUserId,
+          }
+        : {}),
+      onVerified: async (payment) => {
+        const envelope = await createSignedPaymentServerCommand({
+          operation: "purchase",
+          resourceId: id,
+          amountBaseUnits: payment.amountBaseUnits,
+          currencyAddress: payment.currencyAddress,
+          challengeId: payment.challengeId,
+          receiptReference: payment.receiptReference,
+          paymentProtocol: payment.paymentProtocol,
+          network: payment.network,
+          ...(payment.principalUserId
+            ? { principalUserId: payment.principalUserId }
+            : {}),
+        });
+        const purchase = await fetchMutation(
+          api.paymentIngress.record,
+          envelope,
+          convexOptions,
+        );
+        if (purchase.operation !== "purchase") {
+          throw new Error("Payment ingress returned the wrong operation.");
+        }
 
-      const accessToken = await createReceiptAccessToken({
-        skillId: access.skill!._id,
-        purchaseId: purchase.purchaseId,
-        receiptReference: payment.receiptReference,
-      });
-
-      return ok(
-        {
-          resourceType: "skill",
-          resourceId: access.skill!._id,
-          nextState: access.skill!.status,
-          accessGranted: purchase.accessGranted,
+        const accessToken = await createReceiptAccessToken({
+          skillId: access.skill!._id,
           purchaseId: purchase.purchaseId,
           receiptReference: payment.receiptReference,
-          accessToken,
-          contentMarkdown: purchase.contentMarkdown,
-        },
-        200,
-        { "X-Oboe-Access-Token": accessToken },
-      );
-    });
+        });
 
-    return paidHandler(request);
+        return ok(
+          {
+            resourceType: "skill",
+            resourceId: access.skill!._id,
+            nextState: access.skill!.status,
+            accessGranted: purchase.accessGranted,
+            purchaseId: purchase.purchaseId,
+            receiptReference: payment.receiptReference,
+            paymentProtocol: payment.paymentProtocol,
+            network: payment.network,
+            accessToken,
+            contentMarkdown: purchase.contentMarkdown,
+          },
+          200,
+          { "X-Oboe-Access-Token": accessToken },
+        );
+      },
+    });
   } catch (error) {
     return responseFromError(error);
   }

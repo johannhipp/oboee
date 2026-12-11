@@ -1,9 +1,22 @@
 export {
+  BASE_MAINNET_CAIP2,
+  BASE_MAINNET_CHAIN_ID,
+  BASE_MAINNET_USDC,
+  BASE_SEPOLIA_CAIP2,
+  BASE_SEPOLIA_CHAIN_ID,
+  BASE_SEPOLIA_USDC,
+  TEMPO_MAINNET_CAIP2,
+  TEMPO_MAINNET_CHAIN_ID,
+  TEMPO_MAINNET_PATH_USD,
+  TEMPO_MAINNET_RPC_URL,
+  TEMPO_MAINNET_USDC_E,
+  TEMPO_MODERATO_CAIP2,
   TEMPO_MODERATO_CHAIN_ID,
   TEMPO_MODERATO_PATH_USD,
   TEMPO_MODERATO_RPC_URL,
-} from "../../shared/domain/tempo";
+} from "../../shared/domain/networks";
 export {
   isMvpPaymentBaseUnits,
+  isPaymentBaseUnitsWithinCap,
   MAX_MVP_PAYMENT_BASE_UNITS as MVP_MAX_PAYMENT_BASE_UNITS,
 } from "../../shared/domain/money";
