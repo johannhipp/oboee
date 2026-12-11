@@ -32,10 +32,12 @@ export {
 export { PaymentConfigurationError };
 
 const sharedStore = Store.memory();
+export type MppStore = ReturnType<typeof Store.memory>;
 
 const createMppx = (
   configuration: ReturnType<typeof readMppServerConfiguration>,
   realm?: string,
+  store: MppStore = sharedStore,
 ) => {
   const chain = configuration.testnet ? tempoModerato : tempoMainnet;
   const client = createClient({
@@ -51,7 +53,7 @@ const createMppx = (
         currency: configuration.currency,
         recipient: configuration.recipient,
         testnet: configuration.testnet,
-        store: sharedStore,
+        store,
         getClient: () => client,
         ...(configuration.feePayerPrivateKey
           ? { feePayer: privateKeyToAccount(configuration.feePayerPrivateKey) }
@@ -64,7 +66,7 @@ const createMppx = (
 const MAX_CACHED_REALMS = 16;
 const mppxInstances = new Map<
   string,
-  { instance: ReturnType<typeof createMppx>; key: string }
+  { instance: ReturnType<typeof createMppx>; key: string; store: MppStore }
 >();
 
 const networkInfoFrom = (
@@ -83,6 +85,7 @@ const networkInfoFrom = (
 const getContextFromConfiguration = (
   configuration: ReturnType<typeof readMppServerConfiguration>,
   realm?: string,
+  store: MppStore = sharedStore,
 ) => {
   const nextKey = [
     configuration.mode,
@@ -97,7 +100,7 @@ const getContextFromConfiguration = (
 
   const cacheKey = realm ?? "";
   const cached = mppxInstances.get(cacheKey);
-  if (cached?.key === nextKey) {
+  if (cached?.key === nextKey && cached.store === store) {
     mppxInstances.delete(cacheKey);
     mppxInstances.set(cacheKey, cached);
     return {
@@ -106,9 +109,9 @@ const getContextFromConfiguration = (
     };
   }
 
-  const instance = createMppx(configuration, realm);
+  const instance = createMppx(configuration, realm, store);
   mppxInstances.delete(cacheKey);
-  mppxInstances.set(cacheKey, { instance, key: nextKey });
+  mppxInstances.set(cacheKey, { instance, key: nextKey, store });
   while (mppxInstances.size > MAX_CACHED_REALMS) {
     const oldestRealm = mppxInstances.keys().next().value;
     if (oldestRealm === undefined) break;
@@ -117,13 +120,20 @@ const getContextFromConfiguration = (
   return { instance, network: networkInfoFrom(configuration) };
 };
 
-export const getMppxContextOptional = (realm?: string) => {
+export const getMppxContextOptional = (
+  realm?: string,
+  store: MppStore = sharedStore,
+) => {
   const configuration = readMppServerConfigurationOptional();
-  return configuration ? getContextFromConfiguration(configuration, realm) : null;
+  return configuration
+    ? getContextFromConfiguration(configuration, realm, store)
+    : null;
 };
 
-export const getMppxContext = (realm?: string) =>
-  getContextFromConfiguration(readMppServerConfiguration(), realm);
+export const getMppxContext = (
+  realm?: string,
+  store: MppStore = sharedStore,
+) => getContextFromConfiguration(readMppServerConfiguration(), realm, store);
 
 export const getMppx = (realm?: string) => getMppxContext(realm).instance;
 

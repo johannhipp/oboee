@@ -5,6 +5,7 @@ import { okWrite, problem, responseFromError } from "@/lib/api/http";
 import { parseFundRequest } from "@/lib/api/parsers";
 import { getToken } from "@/lib/auth-server";
 import { getActiveMaxPaymentBaseUnits } from "@/lib/mpp";
+import { getMppStore } from "@/lib/mpp-store";
 import {
   getOrCreateRequestId,
   logEvent,
@@ -87,12 +88,14 @@ export async function POST(
       );
     }
 
+    const mppStore = await getMppStore();
     const paymentResponse = await handlePaidRequest({
       request,
       amountDecimal: body.amount,
       amountBaseUnits: body.amountBaseUnits,
       description: `Fund RFS ${id}`,
       requestId,
+      ...(mppStore ? { mppStore } : {}),
       ...(viewerUserId
         ? { externalId: viewerUserId, principalUserId: viewerUserId }
         : {}),

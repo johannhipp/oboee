@@ -1,6 +1,6 @@
 # Cloudflare Workers Deployment (`cf` CLI + `vinext`)
 
-Oboe is configured to build and deploy natively to **Cloudflare Workers** using `vinext`, `@cloudflare/vite-plugin`, `cloudflare.config.ts`, and the official **`cf` CLI** (never Wrangler config files).
+Oboe is configured to build and deploy natively to **Cloudflare Workers** using `vinext`, `@cloudflare/vite-plugin`, `cloudflare.config.ts` (which exports the SQLite Durable Object `MppxStore` alongside the `vinext` worker handler via `src/worker.ts`), and the official **`cf` CLI** (never Wrangler config files).
 
 ---
 

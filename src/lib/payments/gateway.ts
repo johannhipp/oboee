@@ -6,7 +6,7 @@ import type { PaymentProtocol } from "../../../shared/domain/status";
 import { HttpProblem } from "../api/http";
 import { readVerifiedPayment } from "../api/payment";
 import { readX402ServerConfiguration } from "../env/server";
-import { getMppxContextOptional } from "../mpp";
+import { getMppxContextOptional, type MppStore } from "../mpp";
 import { logEvent } from "../observability/logger";
 import { buildX402Challenge, verifyAndSettleX402Payment } from "./x402";
 import {
@@ -73,6 +73,7 @@ export const handlePaidRequest = async (input: {
   description: string;
   externalId?: string;
   principalUserId?: string;
+  mppStore?: MppStore;
   onVerified: (payment: VerifiedGatewayPayment) => Promise<Response>;
   x402Fetch?: typeof fetch;
   requestId?: string;
@@ -81,7 +82,7 @@ export const handlePaidRequest = async (input: {
   const requestUrl = new URL(input.request.url);
   const realm = requestUrl.hostname;
   const protocol = detectIncomingPaymentProtocol(input.request.headers);
-  const mppContext = getMppxContextOptional(realm);
+  const mppContext = getMppxContextOptional(realm, input.mppStore);
   const x402Config = readX402ServerConfiguration();
 
   if (protocol === "x402") {
