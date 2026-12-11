@@ -6,15 +6,17 @@ import {
   okWrite,
   problem,
   requireAuthenticatedRoute,
-  responseFromError,
+  withApiRequestId,
 } from "@/lib/api/http";
 import { parseSubmitSkillRequest } from "@/lib/api/parsers";
+import { logEvent } from "@/lib/observability/logger";
 
 export async function POST(
   request: Request,
   context: RouteContext<"/api/rfs/[id]/submit">,
 ) {
-  try {
+  return withApiRequestId(request, async (requestId) => {
+    const startedAt = Date.now();
     await requireAuthenticatedRoute();
     const body = await parseSubmitSkillRequest(request);
     const maxBaseUnits = getActiveMaxPaymentBaseUnits();
@@ -36,13 +38,20 @@ export async function POST(
       purchasePriceBaseUnits: body.purchasePriceBaseUnits,
     });
 
+    logEvent("info", "api.mutation", {
+      requestId,
+      action: "rfs_submit",
+      resourceId: result.rfsId,
+      skillId: result.skillId,
+      nextState: result.nextState,
+      durationMs: Date.now() - startedAt,
+    });
+
     return okWrite("rfs", result.rfsId, result.nextState, {
       skillId: result.skillId,
       ...(result.reviewEndsAt !== undefined
         ? { reviewEndsAt: result.reviewEndsAt }
         : {}),
     });
-  } catch (error) {
-    return responseFromError(error);
-  }
+  });
 }

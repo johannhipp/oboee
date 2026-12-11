@@ -3,19 +3,26 @@ import { fetchAuthMutation } from "@/lib/auth-server";
 import {
   okWrite,
   requireAuthenticatedRoute,
-  responseFromError,
+  withApiRequestId,
 } from "@/lib/api/http";
+import { logEvent } from "@/lib/observability/logger";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: RouteContext<"/api/rfs/[id]/cancel">,
 ) {
-  try {
+  return withApiRequestId(request, async (requestId) => {
+    const startedAt = Date.now();
     await requireAuthenticatedRoute();
     const { id } = await context.params;
     const result = await fetchAuthMutation(api.rfs.cancel, { rfsId: id });
+    logEvent("info", "api.mutation", {
+      requestId,
+      action: "rfs_cancel",
+      resourceId: result.rfsId,
+      nextState: result.nextState,
+      durationMs: Date.now() - startedAt,
+    });
     return okWrite("rfs", result.rfsId, result.nextState);
-  } catch (error) {
-    return responseFromError(error);
-  }
+  });
 }

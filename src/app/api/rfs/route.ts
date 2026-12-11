@@ -10,12 +10,14 @@ import {
   okWrite,
   problem,
   requireAuthenticatedRoute,
-  responseFromError,
+  withApiRequestId,
 } from "@/lib/api/http";
 import { parseCreateRfsRequest } from "@/lib/api/parsers";
+import { logEvent } from "@/lib/observability/logger";
 
 export async function POST(request: Request) {
-  try {
+  return withApiRequestId(request, async (requestId) => {
+    const startedAt = Date.now();
     await requireAuthenticatedRoute();
     const body = await parseCreateRfsRequest(request);
     const maxBaseUnits = getActiveMaxPaymentBaseUnits();
@@ -43,8 +45,14 @@ export async function POST(request: Request) {
         : {}),
     });
 
+    logEvent("info", "api.mutation", {
+      requestId,
+      action: "rfs_create",
+      resourceId: result.rfsId,
+      nextState: result.nextState,
+      durationMs: Date.now() - startedAt,
+    });
+
     return okWrite("rfs", result.rfsId, result.nextState, undefined, 201);
-  } catch (error) {
-    return responseFromError(error);
-  }
+  });
 }
