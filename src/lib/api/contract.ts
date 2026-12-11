@@ -40,6 +40,16 @@ export const API_ROUTE_CONTRACT = [
     description: "Machine-readable OpenAPI 3.1 contract generated from Oboe routes.",
   },
   {
+    operationId: "getDocMarkdown",
+    method: "GET",
+    path: "/api/docs/[section]/[slug]",
+    file: "src/app/api/docs/[section]/[slug]/route.ts",
+    auth: "public",
+    payment: "none",
+    resource: "docs",
+    description: "Fetch any Introduction, Guides, or API documentation page as raw Markdown for agents.",
+  },
+  {
     operationId: "healthCheck",
     method: "GET",
     path: "/api/health",
