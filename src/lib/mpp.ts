@@ -53,6 +53,7 @@ const createMppx = (
         currency: configuration.currency,
         recipient: configuration.recipient,
         testnet: configuration.testnet,
+        html: false,
         store,
         getClient: () => client,
         ...(configuration.feePayerPrivateKey
