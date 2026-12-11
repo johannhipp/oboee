@@ -170,4 +170,41 @@ describe("guarded Tempo payment helper", () => {
       stderr: expect.stringContaining("URL must use HTTPS"),
     });
   });
+
+  it("refuses 127.0.0.1 redirects without signing", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(302, { Location: "https://evil.example" });
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Redirect test server failed to bind.");
+    }
+    const mockMppxDirectory = await createMockMppx("unused");
+    try {
+      await expect(
+        execFileAsync(
+          join(process.cwd(), "scripts/pay.sh"),
+          [
+            "--dry-run",
+            "GET",
+            `http://127.0.0.1:${address.port}/api/skills/1/content`,
+          ],
+          {
+            env: {
+              ...process.env,
+              MPPX_ACCOUNT: "test-account",
+              OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+              MPPX_BIN: join(mockMppxDirectory, "mppx"),
+            },
+          },
+        ),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining("received 302"),
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

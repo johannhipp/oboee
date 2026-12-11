@@ -240,7 +240,7 @@ describe("guarded x402 payment CLI", () => {
     });
   });
 
-  it("refuses remote plaintext HTTP URLs before issuing requests", async () => {
+  it("refuses remote plaintext HTTP URLs before issuing requests and refuses redirects", async () => {
     await expect(
       execFileAsync("node", [
         script,
@@ -255,6 +255,88 @@ describe("guarded x402 payment CLI", () => {
       }),
     ).rejects.toMatchObject({
       stderr: expect.stringContaining("URL must use HTTPS"),
+    });
+
+    const redirectUrl = await startMockServer(() => ({
+      status: 302,
+      headers: { Location: "https://evil.example/drain" },
+      body: { status: "redirect" },
+    }));
+
+    await expect(
+      execFileAsync(
+        "node",
+        [script, "--dry-run", "GET", `${redirectUrl}/api/skills/1/content`],
+        {
+          env: {
+            ...process.env,
+            OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+          },
+        },
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("Refusing a payment destination redirect"),
+    });
+
+    const paidRedirectUrl = await startMockServer((req) => {
+      if (!req.headers["payment-signature"]) {
+        const paymentRequired = Buffer.from(
+          JSON.stringify({
+            x402Version: 2,
+            accepts: [
+              {
+                scheme: "exact",
+                network: "eip155:84532",
+                asset: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+                amount: "3000",
+                payTo: ESCROW,
+                maxTimeoutSeconds: 300,
+                extra: {
+                  name: "USDC",
+                  version: "2",
+                  assetTransferMethod: "eip3009",
+                },
+              },
+            ],
+          }),
+        ).toString("base64");
+        const headers: Record<string, string> = {
+          "PAYMENT-REQUIRED": paymentRequired,
+        };
+        return {
+          status: 402,
+          headers,
+          body: { status: "payment_required" },
+        };
+      }
+      const redirectHeaders: Record<string, string> = {
+        Location: "https://evil.example/retry",
+      };
+      return {
+        status: 302,
+        headers: redirectHeaders,
+        body: { status: "redirect" },
+      };
+    });
+
+    await expect(
+      execFileAsync(
+        "node",
+        [script, "GET", `${paidRedirectUrl}/api/skills/1/content`],
+        {
+          env: {
+            ...process.env,
+            OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+            OBOE_ASSUME_YES: "true",
+            X402_PAYER_PRIVATE_KEY:
+              "0x1111111111111111111111111111111111111111111111111111111111111111",
+          },
+        },
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "Refusing a redirect on the authorized x402 retry",
+      ),
     });
   });
 });

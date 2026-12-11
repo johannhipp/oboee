@@ -29,35 +29,21 @@ type TestPaymentCommand = {
 };
 
 const canonicalizeTestCommand = (command: TestPaymentCommand) =>
-  command.paymentProtocol !== undefined || command.network !== undefined
-    ? JSON.stringify([
-        "oboe-payment-v2",
-        command.operation,
-        command.resourceId,
-        command.amountBaseUnits,
-        command.currencyAddress,
-        command.challengeId,
-        command.receiptReference,
-        command.principalUserId ?? "",
-        command.paymentProtocol ?? "",
-        command.network ?? "",
-        command.issuedAt,
-        command.expiresAt,
-        command.nonce,
-      ])
-    : JSON.stringify([
-        "oboe-payment-v1",
-        command.operation,
-        command.resourceId,
-        command.amountBaseUnits,
-        command.currencyAddress,
-        command.challengeId,
-        command.receiptReference,
-        command.principalUserId ?? "",
-        command.issuedAt,
-        command.expiresAt,
-        command.nonce,
-      ]);
+  JSON.stringify([
+    "oboe-payment-v2",
+    command.operation,
+    command.resourceId,
+    command.amountBaseUnits,
+    command.currencyAddress,
+    command.challengeId,
+    command.receiptReference,
+    command.principalUserId ?? "",
+    command.paymentProtocol ?? "",
+    command.network ?? "",
+    command.issuedAt,
+    command.expiresAt,
+    command.nonce,
+  ]);
 
 const signTestCommand = async (command: TestPaymentCommand) => {
   const key = await crypto.subtle.importKey(
@@ -102,8 +88,8 @@ const createTestEnvelope = async (args: PaymentTestArgs) => {
     challengeId: args.challengeId,
     receiptReference: args.receiptReference,
     ...(args.principalUserId ? { principalUserId: args.principalUserId } : {}),
-    ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
-    ...(args.network ? { network: args.network } : {}),
+    paymentProtocol: args.paymentProtocol ?? "mpp",
+    network: args.network ?? "eip155:42431",
     issuedAt,
     expiresAt: args.expiresAt ?? issuedAt + 30_000,
     nonce: args.nonce ?? `nonce-${args.challengeId}`,
@@ -151,6 +137,8 @@ describe("payment recording", () => {
       currencyAddress: TOKEN,
       challengeId: "challenge-signed-ingress",
       receiptReference: "0xsigned-ingress",
+      paymentProtocol: "mpp",
+      network: "eip155:42431",
       issuedAt: now,
       expiresAt: now + 30_000,
       nonce: "nonce-signed-ingress",
@@ -601,8 +589,59 @@ describe("payment recording", () => {
         amountBaseUnits: BigInt(10),
         currencyAddress: TOKEN,
         paymentProtocol: "mpp",
-        challengeId: "challenge-half-v2",
+        network: "   ",
+        challengeId: "challenge-empty-network",
         receiptReference: `0x${"ee".repeat(32)}`,
+      }),
+    ).rejects.toThrow("INVALID_COMMAND");
+
+    // Legacy v1 canonicalization signature is rejected now that only v2 is accepted.
+    const v1Command: TestPaymentCommand = {
+      operation: "fund",
+      resourceId: rfsId,
+      amountBaseUnits: "10",
+      currencyAddress: TOKEN,
+      challengeId: "challenge-legacy-v1-command",
+      receiptReference: `0x${"ed".repeat(32)}`,
+      paymentProtocol: "mpp",
+      network: "eip155:42431",
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + 30_000,
+      nonce: "nonce-legacy-v1-cmd",
+    };
+    const v1Key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(SERVER_SECRET),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const v1SigBytes = await crypto.subtle.sign(
+      "HMAC",
+      v1Key,
+      new TextEncoder().encode(
+        JSON.stringify([
+          "oboe-payment-v1",
+          v1Command.operation,
+          v1Command.resourceId,
+          v1Command.amountBaseUnits,
+          v1Command.currencyAddress,
+          v1Command.challengeId,
+          v1Command.receiptReference,
+          "",
+          v1Command.issuedAt,
+          v1Command.expiresAt,
+          v1Command.nonce,
+        ]),
+      ),
+    );
+    const v1Signature = Array.from(new Uint8Array(v1SigBytes), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+    await expect(
+      t.mutation(anyApi.paymentIngress.record, {
+        command: v1Command,
+        signature: v1Signature,
       }),
     ).rejects.toThrow("INVALID_COMMAND");
 
