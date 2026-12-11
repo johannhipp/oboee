@@ -218,8 +218,11 @@ export const handlePaidRequest = async (input: {
     });
   }
 
-  const mppContext = readMppServerConfigurationOptional()
-    ? (await import("../mpp")).getMppxContextOptional(realm, input.mppStore)
+  const mppModule = readMppServerConfigurationOptional()
+    ? await import("../mpp")
+    : null;
+  const mppContext = mppModule
+    ? mppModule.getMppxContextOptional(realm, input.mppStore)
     : null;
 
   if (!mppContext && !x402Config) {
@@ -234,8 +237,7 @@ export const handlePaidRequest = async (input: {
   const accepts: Array<Record<string, unknown>> = [];
   const protocols: PaymentProtocol[] = [];
 
-  if (mppContext) {
-    const { Challenge } = await import("mppx");
+  if (mppContext && mppModule) {
     const { instance: mppx, network: mppNetwork } = mppContext;
     const mppChallenge = await mppx.challenge.tempo.charge({
       amount: input.amountDecimal,
@@ -243,7 +245,7 @@ export const handlePaidRequest = async (input: {
       scope: `${input.request.method.toUpperCase()} ${requestUrl.pathname}`,
       ...(input.externalId ? { externalId: input.externalId } : {}),
     });
-    headers.set("WWW-Authenticate", Challenge.serialize(mppChallenge));
+    headers.set("WWW-Authenticate", mppModule.serializeMppChallenge(mppChallenge));
     protocols.push("mpp");
     accepts.push({
       protocol: "mpp",
