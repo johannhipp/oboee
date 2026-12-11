@@ -150,4 +150,24 @@ describe("guarded Tempo payment helper", () => {
       "no credential was signed",
     );
   });
+
+  it("refuses remote plaintext HTTP URLs before sending requests", async () => {
+    const mockMppxDirectory = await createMockMppx("unused");
+    await expect(
+      execFileAsync(
+        join(process.cwd(), "scripts/pay.sh"),
+        ["--dry-run", "GET", "http://example.com/api/skills/1/content"],
+        {
+          env: {
+            ...process.env,
+            MPPX_ACCOUNT: "test-account",
+            OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+            MPPX_BIN: join(mockMppxDirectory, "mppx"),
+          },
+        },
+      ),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("URL must use HTTPS"),
+    });
+  });
 });

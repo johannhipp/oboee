@@ -2,12 +2,16 @@ import "server-only";
 
 import { getServerCommandSecret } from "../mpp";
 
+export const DEFAULT_RECEIPT_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const CLOCK_SKEW_MS = 60_000;
+
 type ReceiptTokenPayload = {
   v: 1;
   skillId: string;
   purchaseId: string;
   receiptReference: string;
   iat: number;
+  exp?: number;
 };
 
 const toBase64Url = (bytes: Uint8Array) => {
@@ -42,13 +46,20 @@ export const createReceiptAccessToken = async (input: {
   purchaseId: string;
   receiptReference: string;
   iat?: number;
+  ttlMs?: number;
 }) => {
+  const iat = input.iat ?? Date.now();
+  const ttlMs = Math.min(
+    DEFAULT_RECEIPT_TOKEN_TTL_MS,
+    Math.max(1, Math.trunc(input.ttlMs ?? DEFAULT_RECEIPT_TOKEN_TTL_MS)),
+  );
   const payload: ReceiptTokenPayload = {
     v: 1,
     skillId: input.skillId,
     purchaseId: input.purchaseId,
     receiptReference: input.receiptReference,
-    iat: input.iat ?? Date.now(),
+    iat,
+    exp: iat + ttlMs,
   };
   const encodedPayload = toBase64Url(
     new TextEncoder().encode(JSON.stringify(payload)),
@@ -61,8 +72,6 @@ export const createReceiptAccessToken = async (input: {
   );
   return `${encodedPayload}.${toBase64Url(new Uint8Array(signature))}`;
 };
-
-const CLOCK_SKEW_MS = 60_000;
 
 export const verifyReceiptAccessToken = async (
   token: string,
@@ -113,6 +122,21 @@ export const verifyReceiptAccessToken = async (
     ) {
       return null;
     }
+
+    if (parsed.exp !== undefined) {
+      if (
+        typeof parsed.exp !== "number" ||
+        !Number.isSafeInteger(parsed.exp) ||
+        parsed.exp <= now ||
+        parsed.exp <= parsed.iat ||
+        parsed.exp - parsed.iat > DEFAULT_RECEIPT_TOKEN_TTL_MS
+      ) {
+        return null;
+      }
+    } else if (now - parsed.iat > DEFAULT_RECEIPT_TOKEN_TTL_MS) {
+      return null;
+    }
+
     return parsed as ReceiptTokenPayload;
   } catch {
     return null;

@@ -47,6 +47,14 @@ describe("Unified MPP + x402 payment gateway", () => {
         }),
       ),
     ).toThrow("one payment protocol header");
+    expect(() =>
+      detectIncomingPaymentProtocol(
+        new Headers({
+          "PAYMENT-SIGNATURE": "base64-v2",
+          "X-PAYMENT": "base64-v1",
+        }),
+      ),
+    ).toThrow("one payment protocol header");
   });
 
   it("emits both WWW-Authenticate (MPP), PAYMENT-REQUIRED (x402), and signed X-Oboe-Payment-Binding on unpaid 402", async () => {
