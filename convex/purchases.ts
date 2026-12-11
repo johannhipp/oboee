@@ -2,9 +2,10 @@ import { ConvexError, v } from "convex/values";
 
 import { query, type MutationCtx } from "./_generated/server";
 import { isAllowedCurrencyForMode } from "../shared/domain/networks";
+import { verifyReceiptAccessToken } from "../shared/domain/receiptToken";
 import type { PaymentProtocol } from "../shared/domain/status";
 import { authComponent } from "./auth";
-import { getNetworkMode } from "./lib/env";
+import { getNetworkMode, getServerCommandSecret } from "./lib/env";
 import {
   assertNoReceiptReplay,
   assertPaymentEventCompatible,
@@ -345,9 +346,7 @@ export const getContentAccessContext = query({
 export const verifyReceiptAccess = query({
   args: {
     skillId: v.string(),
-    purchaseId: v.string(),
-    receiptReference: v.string(),
-    network: v.string(),
+    receiptAccessToken: v.string(),
   },
   returns: v.union(
     v.object({
@@ -361,8 +360,16 @@ export const verifyReceiptAccess = query({
     }),
   ),
   handler: async (ctx, args) => {
-    const skillId = ctx.db.normalizeId("skills", args.skillId);
-    const purchaseId = ctx.db.normalizeId("purchases", args.purchaseId);
+    const token = await verifyReceiptAccessToken(
+      args.receiptAccessToken,
+      args.skillId,
+      getServerCommandSecret(),
+    );
+    if (!token) {
+      return { valid: false as const };
+    }
+    const skillId = ctx.db.normalizeId("skills", token.skillId);
+    const purchaseId = ctx.db.normalizeId("purchases", token.purchaseId);
     if (!skillId || !purchaseId) {
       return { valid: false as const };
     }
@@ -370,15 +377,14 @@ export const verifyReceiptAccess = query({
       ctx.db.get(skillId),
       ctx.db.get(purchaseId),
     ]);
-    const normalizedNetwork = args.network.trim().toLowerCase();
+    const normalizedNetwork = token.network;
     if (
       !normalizedNetwork ||
       !skill ||
       skill.status !== "published" ||
       !purchase ||
       purchase.skillId !== skill._id ||
-      purchase.receiptReference.toLowerCase() !==
-        args.receiptReference.trim().toLowerCase() ||
+      purchase.receiptReference.trim().toLowerCase() !== token.receiptReference ||
       purchase.network?.trim().toLowerCase() !== normalizedNetwork
     ) {
       return { valid: false as const };

@@ -65,9 +65,7 @@ describe("GET /api/skills/[id]/content", () => {
     expect(response.status).toBe(200);
     expect(mocks.fetchQuery).toHaveBeenCalledWith(expect.anything(), {
       skillId: "skill_1",
-      purchaseId: "purchase_1",
-      receiptReference: "0xreceipt1",
-      network: "eip155:42431",
+      receiptAccessToken: token,
     });
     expect(response.headers.get("X-Request-Id")).toBe("req-receipt-1");
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
