@@ -2,6 +2,7 @@ import "server-only";
 
 import {
   getNetworkProfile,
+  MAX_CONVEX_INT64,
   type NetworkMode,
 } from "../../../shared/domain/networks";
 import { normalizeEvmAddress } from "../../../shared/domain/strings";
@@ -118,7 +119,13 @@ export const readMaxPaymentBaseUnits = (): bigint => {
       "OBOE_MAX_PAYMENT_BASE_UNITS must be a positive integer.",
     );
   }
-  return BigInt(rawOverride);
+  const override = BigInt(rawOverride);
+  if (override > MAX_CONVEX_INT64) {
+    return configurationError(
+      "OBOE_MAX_PAYMENT_BASE_UNITS must fit in Convex int64 storage.",
+    );
+  }
+  return override;
 };
 
 export const readServerCommandSecret = () =>

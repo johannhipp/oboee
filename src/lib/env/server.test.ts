@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { readAuthServerConfiguration } from "./server";
+import {
+  readAuthServerConfiguration,
+  readMaxPaymentBaseUnits,
+} from "./server";
 
 describe("auth server configuration", () => {
   afterEach(() => {
@@ -15,5 +18,15 @@ describe("auth server configuration", () => {
       convexUrl: "https://example.convex.cloud",
       convexSiteUrl: "https://example.convex.site",
     });
+  });
+
+  it("caps OBOE_MAX_PAYMENT_BASE_UNITS at Convex int64 storage limit", () => {
+    vi.stubEnv("OBOE_MAX_PAYMENT_BASE_UNITS", "9223372036854775807");
+    expect(readMaxPaymentBaseUnits()).toBe(BigInt("9223372036854775807"));
+
+    vi.stubEnv("OBOE_MAX_PAYMENT_BASE_UNITS", "9223372036854775808");
+    expect(() => readMaxPaymentBaseUnits()).toThrow(
+      "must fit in Convex int64 storage",
+    );
   });
 });

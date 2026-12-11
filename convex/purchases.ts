@@ -66,20 +66,22 @@ export const applyPurchasePayment = async (
     ...(args.paymentProtocol ? { paymentProtocol: args.paymentProtocol } : {}),
     status: "accepted",
   };
-  const existingPaymentEvent = await ctx.db
-    .query("paymentEvents")
-    .withIndex("by_challengeId", (query) =>
-      query.eq("challengeId", args.challengeId),
-    )
-    .unique();
+  const [existingPaymentEvent, existingChallenge] = await Promise.all([
+    ctx.db
+      .query("paymentEvents")
+      .withIndex("by_challengeId", (query) =>
+        query.eq("challengeId", args.challengeId),
+      )
+      .unique(),
+    ctx.db
+      .query("purchases")
+      .withIndex("by_challengeId", (query) =>
+        query.eq("challengeId", args.challengeId),
+      )
+      .unique(),
+  ]);
   assertPaymentEventCompatible(existingPaymentEvent, expectedPaymentEvent);
 
-  const existingChallenge = await ctx.db
-    .query("purchases")
-    .withIndex("by_challengeId", (query) =>
-      query.eq("challengeId", args.challengeId),
-    )
-    .unique();
   if (existingChallenge) {
     const isExactRetry =
       existingChallenge.skillId === skillId &&

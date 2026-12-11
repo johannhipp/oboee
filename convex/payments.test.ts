@@ -5,6 +5,9 @@ import { convexTest, type TestConvex } from "convex-test";
 import { describe, expect, it } from "vitest";
 
 import { assertNoReceiptReplay } from "./lib/paymentBoundary";
+import { verifyPaymentServerCommand } from "./lib/serverCommand";
+import { MAX_CONVEX_INT64 } from "../shared/domain/networks";
+import type { PaymentServerCommand } from "../shared/server-command";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -731,5 +734,92 @@ describe("payment recording", () => {
         }),
       ),
     ).rejects.toThrow("IDEMPOTENCY_CONFLICT");
+  });
+
+  it("records a refund obligation when contribution funding would overflow Convex int64", async () => {
+    const t = convexTest({ schema, modules });
+    const initialTotal = MAX_CONVEX_INT64 - BigInt(5);
+    const rfsId = await insertRfs(t, {
+      currentAmountBaseUnits: initialTotal,
+      fundingThresholdBaseUnits: BigInt(100),
+      status: "funded",
+    });
+
+    const outcome = await recordPayment(t, {
+      operation: "fund",
+      resourceId: rfsId,
+      amountBaseUnits: BigInt(10),
+      currencyAddress: TOKEN,
+      challengeId: "challenge-int64-overflow",
+      receiptReference: `0x${"aa".repeat(32)}`,
+    });
+
+    expect(outcome).toMatchObject({
+      operation: "fund",
+      outcome: "refund_due",
+      rfsNextState: "funded",
+    });
+    const rfs = await t.run((ctx) => ctx.db.get(rfsId));
+    expect(rfs?.currentAmountBaseUnits).toBe(initialTotal);
+    const obligations = await t.run((ctx) =>
+      ctx.db.query("refundObligations").collect(),
+    );
+    expect(obligations).toHaveLength(1);
+    expect(obligations[0]).toMatchObject({
+      challengeId: "challenge-int64-overflow",
+      reason: "RFS funding total exceeded int64 storage limit.",
+      status: "pending",
+    });
+  });
+
+  it("rejects commands exceeding Convex int64 amount or oversized identifier fields", async () => {
+    const now = Date.now();
+    const baseCommand: PaymentServerCommand = {
+      operation: "fund",
+      resourceId: "rfs_123",
+      amountBaseUnits: (MAX_CONVEX_INT64 + BigInt(1)).toString(),
+      currencyAddress: TOKEN,
+      challengeId: "challenge-int64-limit",
+      receiptReference: `0x${"bb".repeat(32)}`,
+      paymentProtocol: "mpp",
+      network: "eip155:42431",
+      issuedAt: now,
+      expiresAt: now + 30_000,
+      nonce: "nonce-int64-limit-1234",
+    };
+
+    await expect(
+      verifyPaymentServerCommand(
+        baseCommand,
+        await signTestCommand(baseCommand),
+        now,
+      ),
+    ).rejects.toThrow("INVALID_COMMAND");
+
+    const oversizedResource: PaymentServerCommand = {
+      ...baseCommand,
+      amountBaseUnits: "100",
+      resourceId: "r".repeat(129),
+    };
+    await expect(
+      verifyPaymentServerCommand(
+        oversizedResource,
+        await signTestCommand(oversizedResource),
+        now,
+      ),
+    ).rejects.toThrow("INVALID_COMMAND");
+
+    const oversizedChallenge: PaymentServerCommand = {
+      ...baseCommand,
+      amountBaseUnits: "100",
+      challengeId: "c".repeat(513),
+    };
+    await expect(
+      verifyPaymentServerCommand(
+        oversizedChallenge,
+        await signTestCommand(oversizedChallenge),
+        now,
+      ),
+    ).rejects.toThrow("INVALID_COMMAND");
   });
 });
