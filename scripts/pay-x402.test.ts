@@ -537,4 +537,46 @@ describe("guarded x402 payment CLI", () => {
       });
     }
   }, 15_000);
+
+  it("refuses x402 challenges with maxTimeoutSeconds outside 1..600 seconds", async () => {
+    for (const badTimeout of [0, 86_400]) {
+      const paymentRequired = Buffer.from(
+        JSON.stringify({
+          x402Version: 2,
+          resource: { url: "http://127.0.0.1/api/skills/1/content" },
+          accepts: [
+            {
+              scheme: "exact",
+              network: "eip155:84532",
+              amount: "1000",
+              asset: "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+              payTo: ESCROW,
+              maxTimeoutSeconds: badTimeout,
+            },
+          ],
+        }),
+      ).toString("base64");
+
+      const serverUrl = await startMockServer(() => ({
+        status: 402,
+        headers: { "PAYMENT-REQUIRED": paymentRequired },
+        body: { status: "payment_required" },
+      }));
+
+      await expect(
+        execFileAsync(
+          "node",
+          [script, "--dry-run", "GET", `${serverUrl}/api/skills/1/content`],
+          {
+            env: {
+              ...process.env,
+              OBOE_EXPECTED_ESCROW_ADDRESS: ESCROW,
+            },
+          },
+        ),
+      ).rejects.toMatchObject({
+        stderr: expect.stringContaining("Refusing x402 challenge maxTimeoutSeconds"),
+      });
+    }
+  }, 15_000);
 });
