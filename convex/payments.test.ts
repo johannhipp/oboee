@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { assertNoReceiptReplay } from "./lib/paymentBoundary";
 import { verifyPaymentServerCommand } from "./lib/serverCommand";
 import { MAX_CONVEX_INT64 } from "../shared/domain/networks";
+import { createReceiptAccessToken } from "../shared/domain/receiptToken";
 import type { PaymentServerCommand } from "../shared/server-command";
 import schema from "./schema";
 
@@ -491,12 +492,46 @@ describe("payment recording", () => {
       contentMarkdown: "# Paid result",
     });
 
+    const purchaseId = (purchase as { purchaseId: string }).purchaseId;
     await expect(
       t.query(anyApi.purchases.verifyReceiptAccess, {
         skillId,
-        purchaseId: (purchase as { purchaseId: string }).purchaseId,
+        purchaseId,
         receiptReference: "0xreceipt-one-shot",
         network: "eip155:42431",
+      }),
+    ).rejects.toThrow();
+
+    const forgedToken = await createReceiptAccessToken(
+      {
+        skillId,
+        purchaseId,
+        receiptReference: "0xreceipt-one-shot",
+        network: "eip155:42431",
+      },
+      "wrong-secret-0123456789abcdef0123456789abcdef",
+    );
+    await expect(
+      t.query(anyApi.purchases.verifyReceiptAccess, {
+        skillId,
+        receiptAccessToken: forgedToken,
+      }),
+    ).resolves.toEqual({ valid: false });
+
+    const receiptAccessToken = await createReceiptAccessToken(
+      {
+        skillId,
+        purchaseId,
+        receiptReference: "0xreceipt-one-shot",
+        network: "eip155:42431",
+      },
+      SERVER_SECRET,
+    );
+
+    await expect(
+      t.query(anyApi.purchases.verifyReceiptAccess, {
+        skillId,
+        receiptAccessToken,
       }),
     ).resolves.toMatchObject({
       valid: true,
@@ -504,12 +539,26 @@ describe("payment recording", () => {
       contentMarkdown: "# Paid result",
     });
 
+    const wrongNetworkToken = await createReceiptAccessToken(
+      {
+        skillId,
+        purchaseId,
+        receiptReference: "0xreceipt-one-shot",
+        network: "eip155:84532",
+      },
+      SERVER_SECRET,
+    );
     await expect(
       t.query(anyApi.purchases.verifyReceiptAccess, {
         skillId,
-        purchaseId: (purchase as { purchaseId: string }).purchaseId,
-        receiptReference: "0xreceipt-one-shot",
-        network: "eip155:84532",
+        receiptAccessToken: wrongNetworkToken,
+      }),
+    ).resolves.toEqual({ valid: false });
+
+    await expect(
+      t.query(anyApi.purchases.verifyReceiptAccess, {
+        skillId: "wrong_skill_id",
+        receiptAccessToken,
       }),
     ).resolves.toEqual({ valid: false });
   });

@@ -37,9 +37,7 @@ export async function GET(
       if (verifiedToken) {
         const receiptAccess = await fetchQuery(api.purchases.verifyReceiptAccess, {
           skillId: id,
-          purchaseId: verifiedToken.purchaseId,
-          receiptReference: verifiedToken.receiptReference,
-          network: verifiedToken.network,
+          receiptAccessToken,
         });
         if (receiptAccess.valid) {
           logEvent("info", "skill.receipt_token_access", {
