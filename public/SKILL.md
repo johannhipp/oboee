@@ -6,7 +6,7 @@ Oboe is a crowdfunded marketplace for agent-readable technical skill files. Disc
 
 - Health & readiness: `GET /api/health` (reports `networkMode` + safe rail readiness without secrets)
 - Agent manifest: `GET /.well-known/oboe-agent.json` (reports active `networkMode` + supported MPP and x402 chains/assets)
-- OpenAPI 3.1 spec: `GET /api/openapi.json`
+- OpenAPI 3.1 spec: `GET /api/openapi.json` (publishes canonical MPP `x-payment-info` offers + `x-service-info`)
 - Concise index: `GET /llms.txt`
 
 ## Supported payment rails & safety boundary
@@ -26,7 +26,7 @@ Active mode networks (never mix testnet and mainnet):
   - MPP: Tempo Mainnet (`eip155:4217`), USDC.e `0x20c000000000000000000000b9537d11c60e8b50` (or pathUSD `0x20c0000000000000000000000000000000000000`)
   - x402: Base Mainnet (`eip155:8453`), USDC `0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`
 
-Inspect `/api/health` and `/.well-known/oboe-agent.json` first and refuse unexpected recipients, wrong chains/tokens, amounts above your budget, or unexpected second challenges.
+Both `./scripts/pay.sh` and `scripts/pay-x402.mjs` enforce `https://` for remote hosts (`http://` is permitted only on loopback targets). Inspect `/api/health` and `/.well-known/oboe-agent.json` first and refuse unexpected recipients, wrong chains/tokens, amounts above your budget, or unexpected second challenges.
 
 ## Agent-facing routes
 
@@ -86,7 +86,7 @@ Pass `--binding '<X-Oboe-Payment-Binding>'` when completing a browser-initiated 
 
 ## Re-reading purchased content anonymously
 
-Paid `GET /api/skills/[id]/content` responses return `accessToken` and `X-Oboe-Access-Token` with `Cache-Control: private, no-store`. Pass `X-Oboe-Access-Token: <token>` on subsequent `GET /api/skills/[id]/content` calls to re-read purchased Markdown without paying twice.
+Paid `GET /api/skills/[id]/content` responses return `accessToken` (30-day `exp` lifetime) and `X-Oboe-Access-Token` with `Cache-Control: private, no-store`. Pass `X-Oboe-Access-Token: <token>` on subsequent `GET /api/skills/[id]/content` calls to re-read purchased Markdown without paying twice.
 
 ## Status policy
 

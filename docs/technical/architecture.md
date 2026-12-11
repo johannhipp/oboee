@@ -49,11 +49,11 @@ Route registration is verified mechanically by `src/lib/api/contract.test.ts`, w
 
 ### 2. Unified Dual-Rail 402 Gateway (`src/lib/payments/gateway.ts`)
 
-Both `POST /api/rfs/[id]/fund` and `GET /api/skills/[id]/content` delegate challenge issuance and retry verification to `handlePaidRequest`:
+Both `POST /api/rfs/[id]/fund` and `GET /api/skills/[id]/content` delegate challenge issuance and retry verification to `handlePaidRequest`, and `GET /api/openapi.json` publishes canonical MPP `x-payment-info` (`tempo` / `charge`, dynamic `amount: null`) + `x-service-info` discovery metadata for both endpoints:
 
-1. **Unpaid request:** Builds both an MPP charge (`getMppx().charge(...)`, returning `WWW-Authenticate`) and a Coinbase x402 v2 challenge (`buildX402Challenge(...)`, returning `PAYMENT-REQUIRED` + optional `X-Oboe-Payment-Binding`). Either rail can also be independently toggled off via `MPP_ENABLED=false` or `X402_ENABLED=false`.
-2. **Paid retry:** Routes exclusively based on single-protocol header presence (`detectIncomingPaymentProtocol`), verifies and settles the payment via Tempo RPC or x402 facilitator, and invokes `onVerified(payment)` to sign a 30-second HMAC envelope (`createSignedPaymentServerCommand`) for Convex.
-3. **Single-RTT Convex reads:** Funding and purchase routes fetch `api.rfs.getFundingContext` / `api.purchases.getContentAccessContext` in one Convex round trip before touching the payment rails.
+1. **Unpaid request:** Acquires `{ instance, network }` once via `getMppxContextOptional(realm)` (backed by a 16-entry realm LRU cache), serializes a Tempo charge (`mppx.challenge.tempo.charge(...)` + `Challenge.serialize()`) into `WWW-Authenticate`, and builds a Coinbase x402 v2 challenge (`buildX402Challenge(...)`) into `PAYMENT-REQUIRED` + optional `X-Oboe-Payment-Binding`. Either rail can be independently toggled off via `MPP_ENABLED=false` or `X402_ENABLED=false`.
+2. **Paid retry:** Routes exclusively based on single-protocol header presence (`detectIncomingPaymentProtocol`), verifies and settles the payment via Tempo RPC (with explicit amount/currency cross-checking) or x402 facilitator (with local EIP-3009 recovery and strict settlement checks), and invokes `onVerified(payment)` to sign a 30-second HMAC envelope (`createSignedPaymentServerCommand`) for Convex.
+3. **Single-RTT Convex & Standardized API Wrapping:** Funding and purchase routes fetch `api.rfs.getFundingContext` / `api.purchases.getContentAccessContext` in one Convex round trip before touching the payment rails, and every route under `src/app/api/` runs inside `withApiRequestId` for uniform `X-Request-Id` propagation and safe error serialization.
 
 ### 3. Race-Safe Funding & `refundObligations` (`convex/contributions.ts`)
 

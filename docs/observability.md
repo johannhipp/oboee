@@ -30,7 +30,7 @@ flowchart LR
 
 ### 1. Correlate Requests with `X-Request-Id`
 
-Incoming `X-Request-Id` or `cf-ray` headers matching `/^[A-Za-z0-9._-]{4,64}$/` are preserved across `POST /api/rfs/[id]/fund`, `GET /api/skills/[id]/content`, `GET /api/health`, and any `responseFromError` response; otherwise a fresh UUID is generated.
+Incoming `X-Request-Id` or `cf-ray` headers matching `/^[A-Za-z0-9._-]{4,64}$/` are preserved via `withApiRequestId` and `withRequestId` across all API routes under `src/app/api/` (`health`, `openapi.json`, `me/wallet`, `rfs`, `rfs/[id]/*`, `skills`, `skills/[id]/*`) as well as `responseFromError`; otherwise a fresh UUID is generated. Mutating JSON writes (`okWrite`) default to `Cache-Control: private, no-store` and error envelopes (`problem`) default to `Cache-Control: no-store`.
 
 ```bash
 # Supply your own request correlation ID across a 402 payment flow
@@ -71,11 +71,12 @@ curl -i -X POST \
 | `health.check` | `info` / `warn` | `requestId`, `status`, `networkMode`, `convexConfigured`, `mppConfigured`, `x402Configured` | `src/app/api/health/route.ts` |
 | `payment.challenge_issued` | `info` | `requestId`, `protocols`, `amountBaseUnits`, `durationMs` | `src/lib/payments/gateway.ts` |
 | `payment.verified` | `info` | `requestId`, `paymentProtocol`, `network`, `amountBaseUnits`, `durationMs` | `src/lib/payments/gateway.ts` |
-| `payment.failed` | `warn` | `requestId`, `paymentProtocol`, `network`, `status`, `durationMs`, `error` | `src/lib/payments/gateway.ts` |
+| `payment.failed` | `warn` | `requestId`, `paymentProtocol`, `network`, `status`, `reason`, `durationMs`, `error` | `src/lib/payments/gateway.ts` |
 | `payment.refund_due` | `warn` | `requestId`, `rfsId`, `refundObligationId`, `rfsNextState`, `paymentProtocol`, `network` | `src/app/api/rfs/[id]/fund/route.ts` |
 | `x402.facilitator_call` | `info` / `warn` | `requestId`, `path`, `status`, `durationMs`, `ok` | `src/lib/payments/x402.ts` |
 | `skill.receipt_token_access` | `info` | `requestId`, `skillId`, `purchaseId` | `src/app/api/skills/[id]/content/route.ts` |
 | `skill.purchase_completed` | `info` | `requestId`, `skillId`, `purchaseId`, `paymentProtocol`, `network` | `src/app/api/skills/[id]/content/route.ts` |
+| `api.mutation` | `info` | `requestId`, `action`, `resourceId`, `nextState`, `durationMs` | `me/wallet`, `rfs` lifecycle routes |
 | `api.problem` | `warn` | `requestId`, `code`, `status` | `src/lib/api/http.ts` |
 | `api.internal_error` | `error` | `requestId`, `correlationId`, `error` | `src/lib/api/http.ts` |
 
