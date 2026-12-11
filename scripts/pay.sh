@@ -104,8 +104,8 @@ if [[ ! -x "$MPPX_BIN" ]]; then
   echo "Pinned mppx binary is unavailable. Run npm install first." >&2
   exit 2
 fi
-if ! node -e 'const value = new URL(process.argv[1]); const loop = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(value.hostname); if (value.protocol !== "https:" && !(value.protocol === "http:" && loop)) process.exit(1)' "$URL"; then
-  echo "URL must use HTTPS (plain HTTP is permitted only for localhost or 127.0.0.1)." >&2
+if ! node -e 'const value = new URL(process.argv[1]); const host = value.hostname.toLowerCase().replace(/^\[|\]$/g, ""); const loop = host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host); if (value.protocol !== "https:" && !(value.protocol === "http:" && loop)) process.exit(1)' "$URL"; then
+  echo "URL must use HTTPS (plain HTTP is permitted only for loopback hosts)." >&2
   exit 2
 fi
 EXPECTED_RECIPIENT=$(printf '%s' "$EXPECTED_RECIPIENT" | tr '[:upper:]' '[:lower:]')

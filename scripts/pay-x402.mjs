@@ -89,15 +89,19 @@ const main = async () => {
     throw new Error("METHOD must be GET or POST.");
   }
   const parsedUrl = new URL(url);
-  const isLoopback = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(
-    parsedUrl.hostname,
-  );
+  const destinationHost = parsedUrl.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  const isLoopback =
+    destinationHost === "localhost" ||
+    destinationHost === "::1" ||
+    /^127(?:\.\d{1,3}){3}$/.test(destinationHost);
   if (
     parsedUrl.protocol !== "https:" &&
     !(parsedUrl.protocol === "http:" && isLoopback)
   ) {
     throw new Error(
-      "URL must use HTTPS (plain HTTP is permitted only for localhost or 127.0.0.1).",
+      "URL must use HTTPS (plain HTTP is permitted only for loopback hosts).",
     );
   }
   if (method === "POST" && !body) {
@@ -128,12 +132,16 @@ const main = async () => {
 
   const init = {
     method,
+    redirect: "manual",
     ...(body
       ? { headers: { "Content-Type": "application/json" }, body }
       : {}),
   };
 
   const firstResponse = await fetch(url, init);
+  if (firstResponse.status >= 300 && firstResponse.status < 400) {
+    throw new Error("Refusing a payment destination redirect.");
+  }
   if (firstResponse.status === 200) {
     process.stdout.write(await firstResponse.text());
     return;
@@ -247,6 +255,10 @@ const main = async () => {
       ...signatureHeaders,
     },
   });
+
+  if (paidResponse.status >= 300 && paidResponse.status < 400) {
+    throw new Error("Refusing a redirect on the authorized x402 retry.");
+  }
 
   if (paidResponse.status !== 200) {
     const errBody = await paidResponse.text().catch(() => "");

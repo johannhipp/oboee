@@ -56,27 +56,19 @@ const validateCommandFields = (command: PaymentServerCommand, now: number) => {
   if (command.principalUserId !== undefined && !command.principalUserId.trim()) {
     commandError("Payment command principal is invalid.");
   }
-  if (command.network !== undefined && !command.network.trim()) {
+  if (!command.network.trim()) {
     commandError("Payment command network is invalid.");
   }
-  if ((command.paymentProtocol === undefined) !== (command.network === undefined)) {
-    commandError("Payment command protocol and network must be specified together.");
-  }
-  if (
-    command.network !== undefined &&
-    !CAIP2_EVM_PATTERN.test(command.network.trim())
-  ) {
+  if (!CAIP2_EVM_PATTERN.test(command.network.trim())) {
     commandError("Payment command network must be a valid CAIP-2 chain ID.");
   }
-  if (command.paymentProtocol !== undefined && command.network !== undefined) {
-    const normalizedNetwork = command.network.trim().toLowerCase();
-    const matchesRail =
-      command.paymentProtocol === "mpp"
-        ? TEMPO_NETWORKS.has(normalizedNetwork)
-        : BASE_NETWORKS.has(normalizedNetwork);
-    if (!matchesRail) {
-      commandError("Payment command protocol does not match network.");
-    }
+  const normalizedNetwork = command.network.trim().toLowerCase();
+  const matchesRail =
+    command.paymentProtocol === "mpp"
+      ? TEMPO_NETWORKS.has(normalizedNetwork)
+      : BASE_NETWORKS.has(normalizedNetwork);
+  if (!matchesRail) {
+    commandError("Payment command protocol does not match network.");
   }
   const mode = getNetworkMode();
   if (

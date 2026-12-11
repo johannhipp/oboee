@@ -16,8 +16,8 @@ const paymentCommandValidator = v.object({
   challengeId: v.string(),
   receiptReference: v.string(),
   principalUserId: v.optional(v.string()),
-  paymentProtocol: v.optional(paymentProtocolValidator),
-  network: v.optional(v.string()),
+  paymentProtocol: paymentProtocolValidator,
+  network: v.string(),
   issuedAt: v.number(),
   expiresAt: v.number(),
   nonce: v.string(),
@@ -68,10 +68,8 @@ export const record = mutation({
             currencyAddress: command.currencyAddress,
             challengeId: command.challengeId,
             receiptReference: command.receiptReference,
-            ...(command.network ? { network: command.network } : {}),
-            ...(command.paymentProtocol
-              ? { paymentProtocol: command.paymentProtocol }
-              : {}),
+            network: command.network,
+            paymentProtocol: command.paymentProtocol,
           },
           principal,
         );
@@ -86,10 +84,8 @@ export const record = mutation({
             currencyAddress: command.currencyAddress,
             challengeId: command.challengeId,
             receiptReference: command.receiptReference,
-            ...(command.network ? { network: command.network } : {}),
-            ...(command.paymentProtocol
-              ? { paymentProtocol: command.paymentProtocol }
-              : {}),
+            network: command.network,
+            paymentProtocol: command.paymentProtocol,
           },
           principal,
         );
