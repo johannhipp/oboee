@@ -244,7 +244,17 @@ const parseX402SignatureHeader = (
       : undefined;
   const bindingToken = readBindingExtensionToken(parsed);
 
-  if (isLegacyV1 || parsed.x402Version === 1) {
+  if (isLegacyV1) {
+    if (parsed.x402Version === 2) {
+      throw new PaymentCredentialError(
+        "x402 v2 payment payload must use PAYMENT-SIGNATURE.",
+      );
+    }
+    if (parsed.x402Version !== undefined && parsed.x402Version !== 1) {
+      throw new PaymentCredentialError(
+        "X-PAYMENT must contain an x402 v1 payment payload.",
+      );
+    }
     const scheme = typeof parsed.scheme === "string" ? parsed.scheme : "";
     const network = typeof parsed.network === "string" ? parsed.network : "";
     return {
@@ -261,6 +271,12 @@ const parseX402SignatureHeader = (
       signature,
       authorization,
     };
+  }
+
+  if (parsed.x402Version !== 2) {
+    throw new PaymentCredentialError(
+      "PAYMENT-SIGNATURE must contain an x402 v2 payment payload.",
+    );
   }
 
   const accepted =
@@ -304,7 +320,8 @@ const assertSameEndpointUrl = (claimedUrl: string, expectedUrl: string) => {
   }
   if (
     claimed.origin !== expected.origin ||
-    claimed.pathname !== expected.pathname
+    claimed.pathname !== expected.pathname ||
+    claimed.search !== expected.search
   ) {
     throw new PaymentCredentialError(
       "x402 payment resource URL does not match this endpoint.",
