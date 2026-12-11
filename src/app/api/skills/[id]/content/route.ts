@@ -18,6 +18,11 @@ import { createSignedPaymentServerCommand } from "@/lib/server-command";
 import { isPaymentBaseUnitsWithinCap } from "@/lib/tempo";
 import { formatTokenBaseUnits } from "../../../../../../shared/domain/money";
 
+const PRIVATE_CONTENT_HEADERS = {
+  "Cache-Control": "private, no-store",
+  Vary: "Cookie, Authorization, PAYMENT-SIGNATURE, X-PAYMENT, X-Oboe-Access-Token",
+} as const;
+
 export async function GET(
   request: Request,
   context: RouteContext<"/api/skills/[id]/content">,
@@ -51,7 +56,7 @@ export async function GET(
                 contentMarkdown: receiptAccess.contentMarkdown,
               },
               200,
-              { "Cache-Control": "private, no-store" },
+              PRIVATE_CONTENT_HEADERS,
             ),
             requestId,
           );
@@ -88,7 +93,7 @@ export async function GET(
             contentMarkdown: access.contentMarkdown,
           },
           200,
-          { "Cache-Control": "private, no-store" },
+          PRIVATE_CONTENT_HEADERS,
         ),
         requestId,
       );
@@ -182,8 +187,8 @@ export async function GET(
           },
           200,
           {
+            ...PRIVATE_CONTENT_HEADERS,
             "X-Oboe-Access-Token": accessToken,
-            "Cache-Control": "private, no-store",
           },
         );
       },

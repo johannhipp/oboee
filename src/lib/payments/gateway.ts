@@ -120,7 +120,7 @@ export const handlePaidRequest = async (input: {
       });
       return cloneResponseWithHeaders(appResponse, {
         ...verified.responseHeaders,
-        "Cache-Control": "no-store",
+        "Cache-Control": "private, no-store",
       });
     } catch (error) {
       logEvent("warn", "payment.failed", {
@@ -204,7 +204,8 @@ export const handlePaidRequest = async (input: {
       });
     }
     return cloneResponseWithHeaders(paidResponse, {
-      "Cache-Control": "no-store",
+      "Cache-Control":
+        paidResponse.status < 400 ? "private, no-store" : "no-store",
     });
   }
 

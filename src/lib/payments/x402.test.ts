@@ -412,5 +412,91 @@ describe("Coinbase x402 v2/v1 parity & cryptographic hardening", () => {
         nowMs: NOW_MS,
       }),
     ).rejects.toThrow("unexpected network");
+
+    // Facilitator omitting network on /settle fails closed (HTTP 502).
+    const omittedNetFetch = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith("/verify")) {
+        return Response.json({ isValid: true });
+      }
+      return Response.json({
+        success: true,
+        transaction: TX_HASH_1,
+      });
+    });
+
+    await expect(
+      verifyAndSettleX402Payment(await makeReq(), {
+        amountBaseUnits: BigInt(3000),
+        resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+        description: "Fund RFS 123",
+        config: testnetConfig,
+        fetchImpl: omittedNetFetch as typeof fetch,
+        nowMs: NOW_MS,
+      }),
+    ).rejects.toMatchObject({ status: 502 });
+
+    // Facilitator returning mismatched payer in /verify is rejected (HTTP 402).
+    const mismatchedVerifyPayerFetch = vi.fn(async () =>
+      Response.json({ isValid: true, payer: OTHER_ACCOUNT.address }),
+    );
+    await expect(
+      verifyAndSettleX402Payment(await makeReq(), {
+        amountBaseUnits: BigInt(3000),
+        resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+        description: "Fund RFS 123",
+        config: testnetConfig,
+        fetchImpl: mismatchedVerifyPayerFetch as typeof fetch,
+        nowMs: NOW_MS,
+      }),
+    ).rejects.toMatchObject({ status: 402 });
+
+    // Facilitator returning mismatched payer in /settle fails closed (HTTP 502).
+    const mismatchedSettlePayerFetch = vi.fn(
+      async (url: string | URL | Request) => {
+        if (String(url).endsWith("/verify")) {
+          return Response.json({ isValid: true, payer: PAYER });
+        }
+        return Response.json({
+          success: true,
+          transaction: TX_HASH_1,
+          network: "eip155:84532",
+          payer: OTHER_ACCOUNT.address,
+        });
+      },
+    );
+    await expect(
+      verifyAndSettleX402Payment(await makeReq(), {
+        amountBaseUnits: BigInt(3000),
+        resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+        description: "Fund RFS 123",
+        config: testnetConfig,
+        fetchImpl: mismatchedSettlePayerFetch as typeof fetch,
+        nowMs: NOW_MS,
+      }),
+    ).rejects.toMatchObject({ status: 502 });
+
+    // Facilitator rejection reason is logged safely and never reflected verbatim to clients.
+    const rejectedVerifyFetch = vi.fn(async () =>
+      Response.json({
+        isValid: false,
+        invalidMessage: "SENSITIVE_UPSTREAM_FACILITATOR_DETAIL",
+      }),
+    );
+    try {
+      await verifyAndSettleX402Payment(await makeReq(), {
+        amountBaseUnits: BigInt(3000),
+        resourceUrl: "https://oboe.sh/api/rfs/123/fund",
+        description: "Fund RFS 123",
+        config: testnetConfig,
+        fetchImpl: rejectedVerifyFetch as typeof fetch,
+        nowMs: NOW_MS,
+      });
+      expect.unreachable("expected rejection");
+    } catch (error) {
+      expect(error).toMatchObject({ status: 402 });
+      expect((error as Error).message).not.toContain(
+        "SENSITIVE_UPSTREAM_FACILITATOR_DETAIL",
+      );
+    }
   });
 });
