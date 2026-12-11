@@ -86,7 +86,7 @@ if (!canAcceptPostThresholdFunding(rfs.status)) {
 
 ### 5. Relevance-Ranked Search & Pagination (`convex/marketplace.ts`)
 
-`marketplace.list` tokenizes `q` into lowercase terms, requires **all** terms to match across `(title, description, scope, summary, tags)`, scores title prefix/exact hits highest, and supports bounded cursor pagination across `recent`, `bounty`, `nearly_funded`, and `popular` sort orders without ever projecting `contentMarkdown`.
+`marketplace.list` tokenizes `q` into lowercase terms, requires **all** terms to match across `(title, description, scope, summary, tags)`, scores title prefix/exact hits highest, uses `rfs.by_author` and `skills.by_author_status` indexes when filtering by `authorId`, falls back to indexed `contributions`/`purchases` counts when legacy records omit optional denormalized counters, and supports bounded cursor pagination across `recent`, `bounty`, `nearly_funded`, and `popular` sort orders without ever projecting `contentMarkdown`.
 
 ## Recipes
 

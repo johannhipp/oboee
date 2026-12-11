@@ -30,7 +30,7 @@ flowchart LR
 
 ### 1. Correlate Requests with `X-Request-Id`
 
-Incoming `X-Request-Id` or `cf-ray` headers matching `/^[A-Za-z0-9._-]{4,64}$/` are preserved via `withApiRequestId` and `withRequestId` across all API routes under `src/app/api/` (`health`, `openapi.json`, `me/wallet`, `rfs`, `rfs/[id]/*`, `skills`, `skills/[id]/*`) as well as `responseFromError`; otherwise a fresh UUID is generated. Mutating JSON writes (`okWrite`) default to `Cache-Control: private, no-store` and error envelopes (`problem`) default to `Cache-Control: no-store`.
+Incoming `X-Request-Id` or `cf-ray` headers matching `/^[A-Za-z0-9._-]{4,64}$/` are preserved via `withApiRequestId` and `withRequestId` across all API routes under `src/app/api/` (`health`, `openapi.json`, `me/wallet`, `rfs`, `rfs/[id]/*`, `skills`, `skills/[id]/*`) as well as `responseFromError`; otherwise a fresh UUID is generated. Mutating JSON writes (`okWrite`) default to `Cache-Control: private, no-store`, viewer-dependent `GET /api/skills/[id]` returns `Cache-Control: private, no-store` with `Vary: Cookie`, live `GET /api/rfs/[id]` returns `Cache-Control: no-store`, and error envelopes (`problem`) default to `Cache-Control: no-store`.
 
 ```bash
 # Supply your own request correlation ID across a 402 payment flow
