@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { MAX_CONVEX_INT64 } from "../../../shared/domain/networks";
 import {
+  MAX_JSON_BODY_BYTES,
   parseCreateRfsRequest,
   parseFundRequest,
   parseMarketplaceQuery,
   parseSubmitSkillRequest,
+  readJsonObject,
   requireIdempotencyKey,
 } from "./parsers";
 
@@ -147,5 +149,47 @@ describe("API request parsers", () => {
         }),
       ),
     ).rejects.toThrow("int64");
+  });
+
+  it("rejects declared and streamed JSON request bodies larger than MAX_JSON_BODY_BYTES with 413", async () => {
+    const declaredTooLarge = new Request("https://oboe.test/api/rfs", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Length": String(MAX_JSON_BODY_BYTES + 1),
+      },
+      body: JSON.stringify({ title: "tiny" }),
+    });
+    await expect(readJsonObject(declaredTooLarge)).rejects.toMatchObject({
+      code: "PAYLOAD_TOO_LARGE",
+      status: 413,
+    });
+
+    const chunk = new Uint8Array(64 * 1024).fill(0x61); // 'a'
+    let emitted = 0;
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (emitted === 0) {
+          controller.enqueue(new TextEncoder().encode('{"title":"'));
+        }
+        if (emitted <= MAX_JSON_BODY_BYTES) {
+          emitted += chunk.byteLength;
+          controller.enqueue(chunk);
+          return;
+        }
+        controller.enqueue(new TextEncoder().encode('"}'));
+        controller.close();
+      },
+    });
+    const streamedTooLarge = new Request("https://oboe.test/api/rfs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: oversizedStream,
+      duplex: "half",
+    } as RequestInit);
+    await expect(readJsonObject(streamedTooLarge)).rejects.toMatchObject({
+      code: "PAYLOAD_TOO_LARGE",
+      status: 413,
+    });
   });
 });
