@@ -1,5 +1,6 @@
 import { ConvexError, type Infer, v } from "convex/values";
 
+import type { Doc } from "./_generated/dataModel";
 import { query } from "./_generated/server";
 import { normalizeTags } from "../shared/domain/strings";
 import { rfsStatusValidator } from "./lib/validators";
@@ -280,54 +281,96 @@ export const list = query({
                 .take(MAX_SCAN_PER_KIND),
             ),
           );
-    const requests: MarketplaceItem[] = requestPages
+    const rawRequests = requestPages
       .flat()
-      .flatMap((rfs) =>
-        rfs.status === "published" ||
-        rfs.status === "cancelled" ||
-        !allowedRequestStatuses.has(rfs.status)
-          ? []
-          : [
-              {
-                kind: "request" as const,
-                itemId: rfs._id,
-                rfsId: rfs._id,
-                detailHref: `/browse/${rfs._id}`,
-                status: rfs.status,
-                authorUserId: rfs.authorUserId,
-                authorLabel: authorLabel(rfs.authorUserId),
-                title: rfs.title,
-                description: rfs.description,
-                scope: rfs.scope,
-                tags: rfs.tags,
-                createdAt: rfs._creationTime,
-                fundingTokenAddress: rfs.fundingTokenAddress,
-                fundingThresholdBaseUnits: rfs.fundingThresholdBaseUnits,
-                minimumContributionBaseUnits: rfs.minimumContributionBaseUnits,
-                currentAmountBaseUnits: rfs.currentAmountBaseUnits,
-                backerCount: rfs.backerCount ?? 0,
-                ...(rfs.claimExpiresAt !== undefined
-                  ? { claimExpiresAt: rfs.claimExpiresAt }
-                  : {}),
-                ...(rfs.reviewEndsAt !== undefined
-                  ? { reviewEndsAt: rfs.reviewEndsAt }
-                  : {}),
-              },
-            ],
+      .filter(
+        (rfs) =>
+          rfs.status !== "published" &&
+          rfs.status !== "cancelled" &&
+          allowedRequestStatuses.has(rfs.status),
       );
+    const missingBackerRequests = rawRequests.filter(
+      (rfs) => rfs.backerCount === undefined,
+    );
+    const missingBackerCounts = await Promise.all(
+      missingBackerRequests.map(async (rfs) => {
+        const rows = await ctx.db
+          .query("contributions")
+          .withIndex("by_rfs", (query) => query.eq("rfsId", rfs._id))
+          .collect();
+        return rows.filter((row) => row.status === "accepted").length;
+      }),
+    );
+    const backerCountByRfsId = new Map<Doc<"rfs">["_id"], number>(
+      missingBackerRequests.map((rfs, index) => [
+        rfs._id,
+        missingBackerCounts[index] ?? 0,
+      ]),
+    );
+    const requests: MarketplaceItem[] = rawRequests.map((rfs) => ({
+      kind: "request" as const,
+      itemId: rfs._id,
+      rfsId: rfs._id,
+      detailHref: `/browse/${rfs._id}`,
+      status: rfs.status as "open" | "funded" | "in_review",
+      authorUserId: rfs.authorUserId,
+      authorLabel: authorLabel(rfs.authorUserId),
+      title: rfs.title,
+      description: rfs.description,
+      scope: rfs.scope,
+      tags: rfs.tags,
+      createdAt: rfs._creationTime,
+      fundingTokenAddress: rfs.fundingTokenAddress,
+      fundingThresholdBaseUnits: rfs.fundingThresholdBaseUnits,
+      minimumContributionBaseUnits: rfs.minimumContributionBaseUnits,
+      currentAmountBaseUnits: rfs.currentAmountBaseUnits,
+      backerCount: rfs.backerCount ?? backerCountByRfsId.get(rfs._id) ?? 0,
+      ...(rfs.claimExpiresAt !== undefined
+        ? { claimExpiresAt: rfs.claimExpiresAt }
+        : {}),
+      ...(rfs.reviewEndsAt !== undefined
+        ? { reviewEndsAt: rfs.reviewEndsAt }
+        : {}),
+    }));
 
-    const publishedSkills = includeSkills
-      ? await ctx.db
-          .query("skills")
-          .withIndex("by_status", (query) => query.eq("status", "published"))
-          .order("desc")
-          .take(MAX_SCAN_PER_KIND)
-      : [];
+    const publishedSkills = !includeSkills
+      ? []
+      : args.authorId
+        ? await ctx.db
+            .query("skills")
+            .withIndex("by_author_status", (query) =>
+              query.eq("authorUserId", args.authorId!).eq("status", "published"),
+            )
+            .order("desc")
+            .take(MAX_SCAN_PER_KIND)
+        : await ctx.db
+            .query("skills")
+            .withIndex("by_status", (query) => query.eq("status", "published"))
+            .order("desc")
+            .take(MAX_SCAN_PER_KIND);
     const uniqueSkillRfsIds = Array.from(
       new Set(publishedSkills.map((skill) => skill.rfsId)),
     );
-    const skillRfsDocs = await Promise.all(
-      uniqueSkillRfsIds.map((rfsId) => ctx.db.get(rfsId)),
+    const missingPurchaseSkills = publishedSkills.filter(
+      (skill) => skill.purchaseCount === undefined,
+    );
+    const [skillRfsDocs, missingPurchaseCounts] = await Promise.all([
+      Promise.all(uniqueSkillRfsIds.map((rfsId) => ctx.db.get(rfsId))),
+      Promise.all(
+        missingPurchaseSkills.map(async (skill) => {
+          const rows = await ctx.db
+            .query("purchases")
+            .withIndex("by_skill", (query) => query.eq("skillId", skill._id))
+            .collect();
+          return rows.length;
+        }),
+      ),
+    ]);
+    const purchaseCountBySkillId = new Map<Doc<"skills">["_id"], number>(
+      missingPurchaseSkills.map((skill, index) => [
+        skill._id,
+        missingPurchaseCounts[index] ?? 0,
+      ]),
     );
     const skillRfsById = new Map(
       uniqueSkillRfsIds.map((rfsId, index) => [rfsId, skillRfsDocs[index]]),
@@ -355,7 +398,8 @@ export const list = query({
           createdAt: skill._creationTime,
           currencyAddress: rfs.fundingTokenAddress,
           purchasePriceBaseUnits: skill.purchasePriceBaseUnits,
-          purchaseCount: skill.purchaseCount ?? 0,
+          purchaseCount:
+            skill.purchaseCount ?? purchaseCountBySkillId.get(skill._id) ?? 0,
         },
       ];
     });
