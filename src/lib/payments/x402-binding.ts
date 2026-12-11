@@ -5,6 +5,7 @@ import { readServerCommandSecret } from "../env/server";
 export const X402_BINDING_HEADER = "X-Oboe-Payment-Binding" as const;
 const X402_BINDING_TTL_MS = 15 * 60 * 1000;
 const CLOCK_SKEW_MS = 60_000;
+const MAX_X402_BINDING_TOKEN_LENGTH = 4_096;
 
 type X402BindingPayload = {
   v: 1;
@@ -101,7 +102,11 @@ export const verifyX402BindingToken = async (
     now?: number;
   },
 ): Promise<string | null> => {
-  const parts = token.trim().split(".");
+  const trimmed = token.trim();
+  if (!trimmed || trimmed.length > MAX_X402_BINDING_TOKEN_LENGTH) {
+    return null;
+  }
+  const parts = trimmed.split(".");
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
     return null;
   }

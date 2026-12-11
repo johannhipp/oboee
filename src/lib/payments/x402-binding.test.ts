@@ -147,5 +147,14 @@ describe("x402 binding tokens", () => {
         now: NOW + 1_000,
       }),
     ).resolves.toBe("user-123");
+
+    await expect(
+      verifyX402BindingToken(`${"A".repeat(4_097)}.sig`, {
+        resourcePath: "/api/rfs/abc/fund",
+        amountBaseUnits: BigInt(3000),
+        network: "eip155:84532",
+        now: NOW + 1_000,
+      }),
+    ).resolves.toBeNull();
   });
 });
