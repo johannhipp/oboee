@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getServerCommandSecret } from "../mpp";
+import { readServerCommandSecret } from "../env/server";
 
 export const X402_BINDING_HEADER = "X-Oboe-Payment-Binding" as const;
 const X402_BINDING_TTL_MS = 15 * 60 * 1000;
@@ -39,7 +39,7 @@ const fromBase64Url = (value: string) => {
 const importBindingKey = (usage: "sign" | "verify") =>
   crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(`oboe-x402-binding-v1:${getServerCommandSecret()}`),
+    new TextEncoder().encode(`oboe-x402-binding-v1:${readServerCommandSecret()}`),
     { name: "HMAC", hash: "SHA-256" },
     false,
     [usage],

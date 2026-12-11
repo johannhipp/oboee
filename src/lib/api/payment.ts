@@ -2,15 +2,9 @@ import { Credential } from "mppx";
 import { keccak256 } from "viem";
 
 import { normalizeEvmAddress } from "../../../shared/domain/strings";
+import { PaymentCredentialError } from "./payment-credential-error";
 
-export class PaymentCredentialError extends Error {
-  readonly code = "INVALID_CHALLENGE";
-
-  constructor(message: string) {
-    super(message);
-    this.name = "PaymentCredentialError";
-  }
-}
+export { PaymentCredentialError } from "./payment-credential-error";
 
 export const assertVerifiedPrincipalMatchesSession = (
   credentialPrincipal: string | undefined,

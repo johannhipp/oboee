@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getServerCommandSecret } from "../mpp";
+import { readServerCommandSecret } from "../env/server";
 
 export const DEFAULT_RECEIPT_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 60_000;
@@ -36,7 +36,7 @@ const fromBase64Url = (value: string) => {
 const importReceiptKey = (usage: "sign" | "verify") =>
   crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(`oboe-receipt-token-v2:${getServerCommandSecret()}`),
+    new TextEncoder().encode(`oboe-receipt-token-v2:${readServerCommandSecret()}`),
     { name: "HMAC", hash: "SHA-256" },
     false,
     [usage],

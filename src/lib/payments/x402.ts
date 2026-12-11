@@ -3,7 +3,7 @@ import { verifyTypedData } from "viem";
 
 import { normalizeEvmAddress } from "../../../shared/domain/strings";
 import { HttpProblem } from "../api/http";
-import { PaymentCredentialError } from "../api/payment";
+import { PaymentCredentialError } from "../api/payment-credential-error";
 import { readX402ServerConfiguration } from "../env/server";
 import { logEvent } from "../observability/logger";
 import { X402_BINDING_HEADER, verifyX402BindingToken } from "./x402-binding";

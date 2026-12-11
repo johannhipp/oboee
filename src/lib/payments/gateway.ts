@@ -1,15 +1,12 @@
-import { Challenge } from "mppx";
-import { payment as mppPayment } from "mppx/nextjs";
 import { Types as X402Types } from "mppx/x402";
 
 import type { PaymentProtocol } from "../../../shared/domain/status";
 import { HttpProblem } from "../api/http";
 import {
-  assertVerifiedPrincipalMatchesSession,
-  readVerifiedPayment,
-} from "../api/payment";
-import { readX402ServerConfiguration } from "../env/server";
-import { getMppxContextOptional, type MppStore } from "../mpp";
+  readMppServerConfigurationOptional,
+  readX402ServerConfiguration,
+} from "../env/server";
+import type { MppStore } from "../mpp";
 import { logEvent } from "../observability/logger";
 import { buildX402Challenge, verifyAndSettleX402Payment } from "./x402";
 import {
@@ -85,7 +82,6 @@ export const handlePaidRequest = async (input: {
   const requestUrl = new URL(input.request.url);
   const realm = requestUrl.hostname;
   const protocol = detectIncomingPaymentProtocol(input.request.headers);
-  const mppContext = getMppxContextOptional(realm, input.mppStore);
   const x402Config = readX402ServerConfiguration();
   const expectedPrincipal = input.principalUserId ?? input.externalId;
 
@@ -141,6 +137,9 @@ export const handlePaidRequest = async (input: {
   }
 
   if (protocol === "mpp") {
+    const mppContext = readMppServerConfigurationOptional()
+      ? (await import("../mpp")).getMppxContextOptional(realm, input.mppStore)
+      : null;
     if (!mppContext) {
       throw new HttpProblem(
         "PAYMENT_UNAVAILABLE",
@@ -148,6 +147,10 @@ export const handlePaidRequest = async (input: {
         503,
       );
     }
+    const [
+      { payment: mppPayment },
+      { assertVerifiedPrincipalMatchesSession, readVerifiedPayment },
+    ] = await Promise.all([import("mppx/nextjs"), import("../api/payment")]);
     const { instance: mppx, network: mppNetwork } = mppContext;
     let appCallbackInvoked = false;
     const paidHandler = mppPayment(
@@ -215,6 +218,10 @@ export const handlePaidRequest = async (input: {
     });
   }
 
+  const mppContext = readMppServerConfigurationOptional()
+    ? (await import("../mpp")).getMppxContextOptional(realm, input.mppStore)
+    : null;
+
   if (!mppContext && !x402Config) {
     throw new HttpProblem(
       "PAYMENT_UNAVAILABLE",
@@ -228,6 +235,7 @@ export const handlePaidRequest = async (input: {
   const protocols: PaymentProtocol[] = [];
 
   if (mppContext) {
+    const { Challenge } = await import("mppx");
     const { instance: mppx, network: mppNetwork } = mppContext;
     const mppChallenge = await mppx.challenge.tempo.charge({
       amount: input.amountDecimal,

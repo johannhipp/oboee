@@ -7,7 +7,7 @@ import {
   type PaymentServerCommand,
   type SignedPaymentServerCommand,
 } from "../../shared/server-command";
-import { getServerCommandSecret } from "./mpp";
+import { readServerCommandSecret } from "./env/server";
 
 const COMMAND_TTL_MS = 30_000;
 
@@ -50,7 +50,7 @@ export const createSignedPaymentServerCommand = async (
   };
   const key = await crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(getServerCommandSecret()),
+    new TextEncoder().encode(readServerCommandSecret()),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
