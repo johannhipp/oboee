@@ -38,8 +38,23 @@ NEXT_PUBLIC_CONVEX_URL="" NEXT_PUBLIC_CONVEX_SITE_URL="" npm run deploy:vinext
 ## Edge Runtime Architecture & Bundle Slimming
 
 - **SQLite Durable Object Replay Store (`MppxStore`):** `cloudflare.config.ts` exports `MppxStore` alongside `src/worker.ts`. In Cloudflare Workers, `src/lib/mpp-store.ts` backs MPP challenge replay protection and fee-sponsor budget state with a 64-shard SQLite Durable Object (`replayShards: 64`) via `src/lib/mpp-store-worker.ts`, while local Next dev and Vitest fall back cleanly to `Store.memory()`.
-- **Unused MPP HTML UI Stripping (`vite.config.ts`):** `src/lib/mpp.ts` explicitly sets `html: false` inside `tempoCharge(...)`, and `stripUnusedMppHtml()` in `vite.config.ts` replaces `mppx`'s dynamically imported `./internal/html.gen.js` (~1.06 MB raw / ~279 KB gzip) with an empty virtual module. This cuts the production Worker upload size from ~3.27 MiB (~902 KiB gzip) to **~2.21 MiB (~632 KiB gzip)**.
+- **Unused MPP HTML UI Stripping (`vite.config.ts`):** `src/lib/mpp.ts` explicitly sets `html: false` inside `tempoCharge(...)`, and `stripUnusedMppHtml()` in `vite.config.ts` replaces `mppx`'s dynamically imported `./internal/html.gen.js` (~1.06 MB raw / ~279 KB gzip) with an empty virtual module, keeping the full Worker upload footprint around **~2.44 MiB (~699 KiB gzip)** with **~26–29 ms** cold startup.
 - **Deferred Edge MPP Module Loading (`gateway.ts`, `src/lib/env/server.ts`):** Non-MPP API routes and x402 requests import lightweight helpers (`readActiveFundingTokenAddress`, `readMaxPaymentBaseUnits`, `readServerCommandSecret`) from `src/lib/env/server.ts` while `handlePaidRequest` lazy-loads `../mpp`, `mppx`, `mppx/nextjs`, and `../api/payment` via dynamic `import(...)` only when MPP is enabled and invoked.
+
+---
+
+## Post-Deploy Smoke Verification
+
+After deploying with `npm run deploy:vinext`, verify HTTP `200`, `X-Request-Id` echo, security headers, and strict catalog filter validation on the live preview URL:
+
+```bash
+for path in "/" "/browse" "/docs" "/SKILL.md" "/.well-known/oboe-agent.json" "/api/openapi.json" "/llms.txt" "/api/health"; do
+  curl -sS -D - -o /dev/null -H "X-Request-Id: smoke-1" "https://oboe.narwhal.workers.dev${path}" | head -n 6
+done
+
+curl -fsS -H "X-Request-Id: smoke-health" https://oboe.narwhal.workers.dev/api/health
+curl -sS "https://oboe.narwhal.workers.dev/api/skills?kind=bogus"
+```
 
 ---
 
