@@ -32,10 +32,15 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Payment helper safety
+      - name: Payment & env helper safety
         run: |
           bash -n scripts/pay.sh
           ./scripts/pay.sh --help >/dev/null
+          node scripts/pay-x402.mjs --help >/dev/null
+          node scripts/env-check.mjs --help >/dev/null
 
-      - name: Build
+      - name: Build (Next.js)
         run: npm run build
+
+      - name: Build (Cloudflare Workers / vinext)
+        run: npm run build:vinext

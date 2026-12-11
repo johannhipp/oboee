@@ -9,6 +9,9 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    ".vinext/**",
+    ".cloudflare/**",
+    "dist/**",
     "out/**",
     "build/**",
     "playwright-report/**",

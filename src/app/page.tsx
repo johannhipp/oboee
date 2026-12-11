@@ -4,11 +4,21 @@ import { api } from "../../convex/_generated/api"
 import { MarketplaceRow } from "@/components/marketplace-row"
 import { AsciiBox } from "@/components/ascii-box"
 import { CopyBox } from "@/components/copy-box"
+import type { MarketplacePage } from "@/lib/marketplace"
 
 export const dynamic = "force-dynamic"
 
 export default async function Home() {
-  const marketplace = await fetchQuery(api.marketplace.list, { limit: 50 })
+  const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL?.trim()
+  let marketplace: MarketplacePage = { items: [], nextCursor: null, isDone: true }
+  let backendAvailable = Boolean(convexUrl)
+  if (convexUrl) {
+    try {
+      marketplace = await fetchQuery(api.marketplace.list, { limit: 50 })
+    } catch {
+      backendAvailable = false
+    }
+  }
   const openRequests = marketplace.items
     .filter((item) => item.kind === "request" && item.status === "open")
     .slice(0, 4)
@@ -35,6 +45,16 @@ export default async function Home() {
           </a>
         </div>
       </div>
+
+      {!backendAvailable ? (
+        <div className="mt-8">
+          <AsciiBox title="backend pending">
+            <p className="text-xs font-mono text-muted-foreground">
+              Convex backend is not connected in this Worker runtime yet.
+            </p>
+          </AsciiBox>
+        </div>
+      ) : null}
 
       <div className="mt-16">
         <h2 className="text-sm font-mono font-medium tracking-normal text-gray-900 uppercase mb-4">

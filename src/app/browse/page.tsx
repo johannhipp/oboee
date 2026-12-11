@@ -4,6 +4,7 @@ import { fetchQuery } from "convex/nextjs"
 import { api } from "../../../convex/_generated/api"
 import { MarketplaceRow } from "@/components/marketplace-row"
 import type { MarketplaceSortOption } from "@/lib/api/parsers"
+import type { MarketplacePage } from "@/lib/marketplace"
 
 export const dynamic = "force-dynamic"
 
@@ -34,13 +35,21 @@ export default async function BrowsePage({
   const params = await searchParams
   const status = isStatus(params.status) ? params.status : undefined
   const sort = isSort(params.sort) ? params.sort : "recent"
-  const marketplace = await fetchQuery(api.marketplace.list, {
-    status,
-    q: params.q,
-    sort,
-    cursor: params.cursor,
-    limit: 24,
-  })
+  const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL?.trim()
+  let marketplace: MarketplacePage = { items: [], nextCursor: null, isDone: true }
+  if (convexUrl) {
+    try {
+      marketplace = await fetchQuery(api.marketplace.list, {
+        status,
+        q: params.q,
+        sort,
+        cursor: params.cursor,
+        limit: 24,
+      })
+    } catch {
+      // Render empty browse shell cleanly when backend is unreachable or unconfigured.
+    }
+  }
 
   const buildBrowseHref = (overrides: {
     status?: string | null
