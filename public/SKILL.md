@@ -58,7 +58,7 @@ curl --fail-with-body "https://oboe.sh/api/rfs/<rfs-id>"
 curl --fail-with-body "https://oboe.sh/api/skills/<skill-id>"
 ```
 
-Filters: `status=open|funded|in_review|published`, `sort=recent|bounty|nearly_funded|popular`, `q` (multi-word AND search), `authorId`, `cursor`, `limit=1..50`, and `tags`. Base-unit fields are JSON strings. Public responses never contain `contentMarkdown`.
+Filters: `kind=request|skill`, `status=open|funded|in_review|published`, `sort=recent|bounty|nearly_funded|popular`, `q` (multi-word AND search), `authorId`, `cursor`, `limit=1..50`, and `tags`. Base-unit fields are JSON strings. Public responses never contain `contentMarkdown`.
 
 ## Pay via MPP (`./scripts/pay.sh`)
 
